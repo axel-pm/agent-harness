@@ -1,6 +1,6 @@
 # agent-harness
 
-The global layer of the harness I run around Claude Code: the instructions, hooks, skills and subagent that every session on my machine loads. `~/.claude` links to this repository, so what's here is what runs.
+The global layer of the harness I run around Claude Code: the instructions, hooks, skills and subagent that every session on my machine loads. `~/.claude` and `~/.codex/AGENTS.md` link to this repository, so what's here is what runs.
 
 The build note explains why each part exists: [Building a harness so a team of one can trust its coding agents](https://www.axelsooriah.com/builds/agent-harness).
 
@@ -8,7 +8,8 @@ The build note explains why each part exists: [Building a harness so a team of o
 
 | Path | What it does |
 |---|---|
-| `CLAUDE.md` | Global instructions. In plan mode, find the decisions the request never made before presenting the plan. |
+| `CLAUDE.md` | Global instructions. In plan mode, find the decisions the request never made before presenting the plan. Also says how to use the `mattpocock-skills` plugin. |
+| `AGENTS.md` | Global instructions for Codex, linked to `~/.codex/AGENTS.md`. Says how to use the `mattpocock-skills` plugin. |
 | `hooks/plan-mode-unknowns-nudge.sh` | `PreToolUse` hook on `ExitPlanMode`. Reminds the agent of the discovery pass as it presents a plan. It never blocks. |
 | `hooks/session-log-start.sh` | `SessionStart` hook. Tells the session where the log is and how many auto-drafted entries are waiting for review. |
 | `hooks/session-log-end.sh`, `hooks/session-log-summarize.py` | `SessionEnd` hook. Passes the new part of the transcript, without tool output, to a headless `claude -p` run with no tools. If something worth keeping happened, it appends a dated draft to the log. |
@@ -32,7 +33,15 @@ git clone https://github.com/axel-pm/agent-harness ~/Projects/agent-harness
 ~/Projects/agent-harness/install.sh
 ```
 
-`install.sh` symlinks each file into `~/.claude` and moves anything it replaces to `~/.claude/backups/`. It doesn't touch `settings.json`: merge what you want from `settings.example.json` by hand.
+`install.sh` symlinks each file into `~/.claude`, and `AGENTS.md` into `~/.codex`, and moves anything it replaces to `~/.claude/backups/`. It doesn't touch `settings.json`: merge what you want from `settings.example.json` by hand.
+
+`CLAUDE.md` and `AGENTS.md` both point at [Matt Pocock's skills](https://github.com/mattpocock/skills), which `install.sh` doesn't install. They're plugins:
+
+```sh
+claude plugin install mattpocock-skills@claude-plugins-official
+codex plugin marketplace add mattpocock/skills
+codex plugin add mattpocock-skills@mattpocock
+```
 
 The session-log hooks do nothing until you configure them. Copy `hooks/session-log.example.env` to `~/.claude/session-log/config.env` and set `SESSION_LOG_FILE`. The config can also limit the hooks to one folder and swap in your own summariser prompt and start note. Keep those files out of this repository.
 
