@@ -18,7 +18,7 @@ The build note explains why each part exists: [Building a harness so a team of o
 | `skills/deploy` | `/deploy`: build, run the end-to-end tests if the project has them, promote `dev` to `main` and deploy on Vercel. Any failure stops it. |
 | `skills/video-to-skill` | Watches a tutorial and writes a skill from it. Also packaged as [watch & learn](https://github.com/axel-pm/watch-n-learn). |
 | `skills/video-essence` | Watches a reference video and turns its style into a spec for something else. |
-| `settings.example.json` | The hook wiring, and the permission rules that make auto mode ask before a production deploy or a database migration. |
+| `settings.example.json` | The hook wiring, and the permission rules that make auto mode ask before a production deploy or a database migration, and let it remove a project's worktrees without asking. |
 
 ## Enforced or only asked
 

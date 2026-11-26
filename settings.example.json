@@ -3,6 +3,12 @@
     "defaultMode": "auto"
   },
   "autoMode": {
+    "allow": [
+      "$defaults",
+      "Bash(git worktree remove:*)",
+      "Bash(git worktree prune:*)",
+      "Removing a git worktree inside the current project's own worktree folder (`.worktrees/<name>`, or the folder the project already uses, such as `worktrees/<name>`) is approved, whether by `git worktree remove`, `git worktree prune` or `rm -rf` on that one folder. These are disposable checkouts the user makes for parallel work, and removing them is routine cleanup. This does not cover the main checkout or any path outside the project's worktree folder."
+    ],
     "soft_deny": [
       "$defaults",
       "Bash(supabase db push:*)",
