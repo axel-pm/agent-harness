@@ -39,3 +39,44 @@ Every worktree you create goes inside the project's own folder. Never put one ne
 - **Removing a worktree:** use `git worktree remove .worktrees/<name>`, not `rm -rf`. Without `--force`, git refuses to remove a worktree with uncommitted changes, so add `--force` only when the branch is merged or pushed, or the user has said to discard the work. Run `git worktree prune` if stale entries are left. Auto mode lets both through without asking.
 
 This rule covers worktrees made with `git worktree add`. Worktrees that Claude Code makes for itself (`EnterWorktree`, agent `isolation: "worktree"`) stay wherever the harness puts them.
+
+## Use agent teams where they fit
+
+Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in `~/.claude/settings.json`). When a task splits into work that can run in parallel, run it as a team without being asked: you lead, and each workstream goes to a named teammate.
+
+- **Use a team when** the task has two or more workstreams that don't depend on each other, such as builders that each own a separate set of files, a review that should not be anchored on your own reading, or research across separate sources. Use one too when the user asks for parallel agents or a team.
+- **Don't use one when** the work is a handful of tool calls, one sequential change, or a lookup you can do yourself. A team costs tokens, and every handoff can drop detail.
+- **How:**
+  - Spawn every teammate in one message, one `Agent` call each, each with its own short `name` that says its role.
+  - Give each teammate a complete brief: the goal, the files it owns, what's already ruled out, the checks to run and what to report back.
+  - A teammate that edits code works in its own `<repo>/.worktrees/<name>` on its own branch (see "Git worktrees stay inside the project folder").
+  - Codex reviews each teammate's work before you accept it (see "Codex reviews every teammate's work"). Then you merge the branches in a fixed order and run the project's full checks after each merge.
+  - Teammates never push, merge to the main branch or deploy.
+- **Say so:** tell the user in one line which teammates you started and what each one owns.
+
+## Codex reviews every teammate's work
+
+Every time a teammate or subagent hands back work as done, have Codex review it before you accept it, merge it or tell the user it's done. That covers code, tests, docs, config, an audit or a plan, small or large. When the teammate sends fixes, Codex reviews the new commits too. No exceptions, and nobody else's say-so stands in for it.
+
+- **The command,** from the teammate's worktree, with Codex in read-only mode and the model named on the command line:
+  `codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s read-only -o <scratchpad>/codex-<name>.md "<prompt>" < /dev/null`
+  - For code, the prompt names the range to review (`git diff <base>...<branch>`, or `git show <sha>`).
+  - For work that isn't a diff (an audit, research, a plan), it gives the report and the files it rests on.
+  - Don't use `codex exec review`: with `--base` or `--commit` it takes no prompt, so it can't be told what not to read.
+- **The model** (December 2026; check Codex's models page when one is retired):
+  - **By default, GPT-6.2 Sol at medium effort,** which OpenAI names for reviewing changes. Higher effort found one more bug in 81 in one vendor's test, at the cost of 88 more comments to triage.
+  - **For high-stakes work, GPT-6.2 Astra at high effort** (`-m gpt-6.2-astra -c 'model_reasoning_effort="high"'`): security, sign-in and permissions, secrets, a data or schema migration, money, a change across services, or a release that reaches production. It finds more, but it costs four times as much and raises far more false alarms.
+  - **Never go above high by default.** It adds little and its noise grows.
+  - **Always pass both on the command line.** `~/.codex/config.toml` sets another model for other work.
+  - **Check the log's header** (`model:` and `reasoning effort:`). Codex quietly picks another effort when a model doesn't support the one asked for.
+- **The prompt:**
+  - Start with what Codex must not read: anything outside the repository, and any private source the project's instructions keep from outside tools.
+  - Then give it the teammate's brief and the work, not your own verdict, so its read isn't anchored on yours.
+  - Ask only for bugs with a concrete trigger: each finding with its file and line, what breaks and how, ranked by severity, and a plain statement if there are none. That keeps the noise down.
+- **Always close stdin** (`< /dev/null`), or a backgrounded `codex exec` waits for input forever. A long review can run in the background: you're told when it ends.
+- **Act on it:**
+  - Codex can be wrong, so check each finding against the code.
+  - Fix a real one, or send it back to the teammate, and have Codex review the fix.
+  - Note each finding you reject, and why, in the merge commit or the project's notes.
+- **If Codex can't run** (it's not installed, not signed in or out of quota), tell the user, and don't merge until they say to go on without it.
+- **Say so:** in one line, tell the user that Codex reviewed the work, how many findings it raised and what you did with each.
