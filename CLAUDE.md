@@ -80,3 +80,7 @@ Every time a teammate or subagent hands back work as done, have Codex review it 
   - Note each finding you reject, and why, in the merge commit or the project's notes.
 - **If Codex can't run** (it's not installed, not signed in or out of quota), tell the user, and don't merge until they say to go on without it.
 - **Say so:** in one line, tell the user that Codex reviewed the work, how many findings it raised and what you did with each.
+
+## The harness is public
+
+This file, its hooks and its skills live in a public repository on GitHub. Never write a client's name, a client's repository or anyone's private details in them: use an invented or generic example. Before every push, `scripts/no-client-names.sh` (the repository's pre-push hook, and a check in `tests/run.sh`) looks for the names listed in `~/.claude/private/client-names.txt`, which stays outside every repository. Add each new client's names there.

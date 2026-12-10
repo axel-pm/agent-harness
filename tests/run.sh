@@ -4,6 +4,8 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+# The private list of client names, read before HOME moves to a scratch folder below.
+NAMES_FILE="${CLIENT_NAMES_FILE:-$HOME/.claude/private/client-names.txt}"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 fails=0
@@ -101,6 +103,18 @@ check "settings.example.json parses" quiet jq -e '.hooks.SessionEnd' "$REPO/sett
 for skill in "$REPO"/skills/*/; do
   check "skill $(basename "$skill") validates" quiet python3 -I "$REPO/skills/video-to-skill/scripts/validate_skill.py" "$skill"
 done
+
+# Client names: the repository is public. The list stays outside it, so a clone without one (CI) skips the scan.
+if [ -s "$NAMES_FILE" ]; then
+  check "no client name in the files or any branch's history" quiet env CLIENT_NAMES_FILE="$NAMES_FILE" bash -c 'cd "$1" && scripts/no-client-names.sh' _ "$REPO"
+else
+  echo "skip no client name check: no list at $NAMES_FILE"
+fi
+printf 'worktree\n' >"$TMP/names"
+(cd "$REPO" && CLIENT_NAMES_FILE="$TMP/names" scripts/no-client-names.sh >/dev/null 2>&1); code=$?
+check "client-name guard fails on a listed name" test "$code" = 1
+(cd "$REPO" && CLIENT_NAMES_FILE="$TMP/none" scripts/no-client-names.sh >/dev/null 2>&1); code=$?
+check "client-name guard refuses to pass without a list" test "$code" = 2
 
 echo
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi

@@ -18,6 +18,7 @@ The build note explains why each part exists: [Building a harness so a team of o
 | `skills/deploy` | `/deploy`: build, run the end-to-end tests if the project has them, promote `dev` to `main` and deploy on Vercel. Any failure stops it. |
 | `skills/video-to-skill` | Watches a tutorial and writes a skill from it. Also packaged as [watch & learn](https://github.com/axel-pm/watch-n-learn). |
 | `skills/video-essence` | Watches a reference video and turns its style into a spec for something else. |
+| `scripts/no-client-names.sh` | This repository is public. The guard fails if a client's name is in its files or history, and blocks a push that would publish one. The names live outside every repository, in `~/.claude/private/client-names.txt`. |
 | `settings.example.json` | The hook wiring, and the permission rules that make auto mode ask before a production deploy or a database migration, and let it remove a project's worktrees without asking. |
 
 ## Enforced or only asked
@@ -32,6 +33,8 @@ The checks that decide whether work ships, such as CI, validators and tool allow
 git clone https://github.com/axel-pm/agent-harness ~/Projects/agent-harness
 ~/Projects/agent-harness/install.sh
 ```
+
+To push changes, link the client-name guard as the pre-push hook: `ln -s ../../scripts/no-client-names.sh .git/hooks/pre-push`.
 
 `install.sh` symlinks each file into `~/.claude`, and `AGENTS.md` into `~/.codex`, and moves anything it replaces to `~/.claude/backups/`. It doesn't touch `settings.json`: merge what you want from `settings.example.json` by hand.
 
