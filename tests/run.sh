@@ -353,19 +353,29 @@ for skill in "$REPO"/skills/*/; do
   check "skill $(basename "$skill") validates" quiet python3 -I "$REPO/skills/video-to-skill/scripts/validate_skill.py" "$skill"
 done
 # A description with no trigger cue fails, unless only the user can start the skill.
-make_skill() {  # make_skill <name> [extra frontmatter line]
+make_skill() {  # make_skill <name> [extra frontmatter line] [description]
   mkdir -p "$TMP/skills/$1"
-  printf -- '---\nname: %s\ndescription: Formats release notes from the merged pull requests.\n%s\n---\n\n%s\n' \
-    "$1" "${2:-}" "Read the merged pull requests since the last tag, group them by label, and write one line each." \
+  printf -- '---\nname: %s\ndescription: %s\n%s\n---\n\n%s\n' \
+    "$1" "${3:-Formats release notes from the merged pull requests.}" "${2:-}" \
+    "Read the merged pull requests since the last tag, group them by label, and write one line each." \
     >"$TMP/skills/$1/SKILL.md"
 }
 validate() { python3 -I "$REPO/skills/video-to-skill/scripts/validate_skill.py" "$TMP/skills/$1"; }
+validate_fails() { validate "$1" >/dev/null; test $? -eq 1; }
 make_skill no-trigger
 out=$(validate no-trigger); code=$?
 check "validator fails a skill with no trigger cue" test "$code" -eq 1
 check "validator says the trigger cue is missing" grep -q "trigger cue" <<<"$out"
 make_skill user-only "disable-model-invocation: true"
 check "validator passes a user-only skill with no trigger cue" quiet validate user-only
+make_skill part-word "" "Formats timestamps for ingestion."
+check "validator wants a whole cue phrase, not part of a word" validate_fails part-word
+make_skill with-cue "" "Formats timestamps. Use when the user pastes log lines with mixed time zones."
+check "validator passes a skill with a use-when cue" quiet validate with-cue
+make_skill commented "disable-model-invocation: true # only from /commented"
+check "validator reads disable-model-invocation past a YAML comment" quiet validate commented
+make_skill quoted-hash 'disable-model-invocation: "true # not a comment"'
+check "validator keeps a # inside quotes" validate_fails quoted-hash
 
 # CLAUDE.md drift: every hook it names ships in hooks/, every rule a hook cites is one of its
 # headings, and it stays within a line budget, since longer files are followed less closely
