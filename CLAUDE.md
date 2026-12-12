@@ -33,12 +33,12 @@ This rule covers worktrees made with `git worktree add`. Worktrees that Claude C
 
 Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in `~/.claude/settings.json`). Each teammate is a full session: it loads the always-on context again, and needs its own brief, review and merge. A team only pays for that when the parallel work is large, so the Agent tool's own advice holds here too: when in doubt, don't spawn.
 
-- **Start a team without being asked** only when the task has two or more substantial workstreams that don't depend on each other and each own separate files. For example: builders on separate sets of files, a review that shouldn't be anchored on your own reading, or research across separate sources. Also start one when the user asks for a team or parallel agents.
-- **Otherwise one agent does the work,** with unnamed subagents for side lookups. While teams are on, a subagent you name launches as a teammate.
+- **Start a team without being asked** only when the task has two or more substantial workstreams that don't depend on each other and each own separate files. For example: builders on separate sets of files, or researchers on separate sources, each writing its own notes file. Also start one when the user asks for a team or parallel agents.
+- **Otherwise one agent does the work,** with unnamed subagents for side lookups. A standalone second opinion, such as a review that shouldn't be anchored on your own reading, goes to an unnamed subagent or to Codex. While teams are on, a subagent you name launches as a teammate.
 - **How:**
   - Spawn every teammate in one message, one `Agent` call each, each with its own short `name` that says its role.
   - Give each teammate a complete brief: the goal, the files it owns, what's already ruled out, the checks to run and what to report back. Every handback includes the commands it ran and their actual output, so you check evidence rather than a claim.
-  - A teammate that edits code works in its own `<repo>/.worktrees/<name>` on its own branch (see "Git worktrees stay inside the project folder").
+  - A teammate that edits code works on its own branch, in its own worktree where the worktree section puts it: `.worktrees/<name>`, or the folder the project already uses (see "Git worktrees stay inside the project folder").
   - Before you accept a teammate's work, Codex reviews it where the rule calls for it (see "Codex reviews what merges, and anything high-stakes"). Then merge the branches in a fixed order and run the project's full checks after each merge.
   - Teammates never push, merge to the main branch or deploy: you merge after review, and shipping is the user's call.
 - **Teammates open in their own panes,** so the user can watch the work. `teammateMode: "auto"` in `~/.claude/settings.json` (see `settings.example.json`) opens each named teammate in a split pane under tmux or cmux, and runs it in-process in any other terminal.
@@ -61,10 +61,14 @@ When a plan or backlog spans several phases, order it around what can work end t
 
 A reviewer from another vendor, which hasn't seen how the work was written, reads it without the writer's assumptions. Each review costs a call and a round of triage, so spend it where a miss costs most.
 
-- **Review** a teammate's or subagent's handback before you accept it, merge it or report it as done when it's a diff headed for merge, or when it's on the high-stakes list, whatever its size, a plan or an audit included. Fix commits get reviewed too.
+- **Review** before you accept, merge or report as done, and again after each fix:
+  - any work on the high-stakes list, whoever did it, your own included, whatever its size, a plan or an audit too;
+  - any other diff a teammate or subagent hands back for merging.
 - **High-stakes:** security, sign-in and permissions, secrets, a data or schema migration, money, a change across services, or a release that reaches production.
-- **Skip** read-only lookups and research handbacks, which change nothing. Skip too when the brief forbids sending its content to outside services, and tell the user you skipped the review and why.
-- **The command,** from the teammate's worktree, read-only, with the model named on the command line:
+- **Skip:**
+  - read-only lookups and research handbacks, which change nothing;
+  - work whose brief, or the user, forbids sending its content to outside services. Tell the user you skipped the review and why.
+- **The command,** from the worktree that holds the work, read-only, with the model named on the command line:
   `codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s read-only -o <scratchpad>/codex-<name>.md "<prompt>" < /dev/null`
   - The prompt names the range (`git diff <base>...<branch>` or `git show <sha>`). For high-stakes work that isn't a diff, it gives the report and the files it rests on.
   - Not `codex exec review`: with `--base` or `--commit` it takes no prompt, so it can't be told what not to read.
@@ -76,7 +80,7 @@ A reviewer from another vendor, which hasn't seen how the work was written, read
   - Pass the model and the effort on the command line, because `~/.codex/config.toml` sets another model for other work. Then check the log's header (`model:`, `reasoning effort:`): Codex quietly picks another effort when a model doesn't support the one asked for.
 - **The prompt:**
   - Start with what Codex must not read: anything outside the repository, and any private source the project's instructions keep from outside tools.
-  - Give it the brief exactly as the teammate got it, and the work, not your own verdict, so its read isn't anchored on yours.
+  - Give it the brief exactly as the teammate got it (for your own work, the user's request), and the work, not your own verdict, so its read isn't anchored on yours.
   - Give it the rules from the base branch (`git show <base>:CLAUDE.md`, and AGENTS.md and REVIEW.md where they exist), not the worktree's copies, so the work can't rewrite the standard it's judged by. Codex loads AGENTS.md from where it runs, so when the diff changes AGENTS.md, run it from the base checkout.
   - Ask only for bugs with a concrete trigger: file and line, what breaks and how, ranked by severity, and a plain statement if there are none. Also ask it to report every change to tests, fixtures, CI or rule files as a finding of its own.
 - **Act on it:**
