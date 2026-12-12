@@ -1,23 +1,8 @@
 ## In plan mode: find the unknowns first
 
-When operating in **plan mode**, before you call `ExitPlanMode` to present a plan, run a
-**find-your-unknowns discovery pass** — surface the decisions the request never specified (the
-gaps between the ask, "the map," and the actual codebase, "the territory"). Use the
-`find-your-unknowns` skill; pick the patterns that fit the task rather than running all six:
+Before you call `ExitPlanMode`, use the `find-your-unknowns` skill to surface the decisions the request never specified, the gaps between what was asked and what the codebase needs, and fold their answers into the plan. Include its implementation-notes logging instruction, so deviations during the build surface too. Skip this when the task is small and fully specified.
 
-- **Blind-spot pass** — enumerate unknown-unknowns when the codebase or domain is unfamiliar.
-- **Interview me** — for under-specified requirements; prioritize questions that would change the architecture.
-- **Reference — give it another map** — when an example (code/mockup) is easier than a spec.
-- **Brainstorm & prototype** — for aesthetic / "know-it-when-I-see-it" choices.
-
-Then **fold the surfaced unknowns and their resolutions into the plan**, and include the
-**implementation-notes logging instruction** so mid-build deviations keep surfacing during the run.
-
-**Skip** this when the task is small and fully specified — don't add ceremony to a trivial plan.
-
-> A non-blocking `PreToolUse` hook on `ExitPlanMode` (`~/.claude/hooks/plan-mode-unknowns-nudge.sh`)
-> reminds you of this at plan-presentation time; it never blocks. The real work happens here, before
-> the plan is formed.
+<!-- Maintainer note: a non-blocking PreToolUse hook on ExitPlanMode (~/.claude/hooks/plan-mode-unknowns-nudge.sh) injects the full reminder, with the pattern list, as the plan is presented. It never blocks. -->
 
 ## Matt Pocock's skills
 
@@ -102,11 +87,11 @@ This file, its hooks and its skills live in a public repository on GitHub. Never
 
 ## Close finished agents and panes
 
-When a teammate or subagent has delivered its work and nothing more is needed from it, shut it down before you end the turn. Don't wait for the user to ask.
+When a teammate or subagent has delivered and nothing more is needed from it, shut it down before you end the turn, without waiting to be asked, so finished sessions and panes don't pile up.
 
-- **Teammates** (named agents, each in its own cmux pane): send each finished one `SendMessage` with `{"type": "shutdown_request", "reason": "..."}`. Then run `ListAgents` to confirm it's gone.
-- **Panes:** cmux closes a teammate's pane when the teammate exits. Check with `cmux tree --workspace "$CMUX_WORKSPACE_ID"` (the binary is `$CMUX_BUNDLED_CLI_PATH`). Close only panes a finished teammate left behind, with `cmux close-surface --surface <ref>`. Never close the user's own panes, other workspaces, or sessions you didn't start.
-- **Leave running:** an agent that is still working, is waiting on its own sub-agents, or that you'll message again in this task.
-- **Report it:** say in one line which agents you closed.
+- **Teammates:** send each finished one `SendMessage` with `{"type": "shutdown_request", "reason": "..."}`, then run `ListAgents` to confirm it's gone.
+- **Panes:** cmux closes a teammate's pane when the teammate exits. Check with `cmux tree --workspace "$CMUX_WORKSPACE_ID"` (the binary is `$CMUX_BUNDLED_CLI_PATH`), and close only panes a finished teammate left behind, with `cmux close-surface --surface <ref>`. Never close the user's own panes, other workspaces, or sessions you didn't start.
+- **Leave running** an agent that is still working, is waiting on its own sub-agents, or that you'll message again in this task.
+- **Report** in one line which agents you closed.
 
-> A user-scope hook (`~/.claude/hooks/teammate-cleanup.py`, on TeammateIdle, Stop, and PostToolUse for SendMessage) backs this up. It marks a teammate idle when it goes idle and clears the mark when you send it new work. When you end a turn as team lead while marked teammates are still alive, it blocks once and names them. It never blocks twice in a row and never fires in sessions that don't lead a team.
+<!-- Maintainer note: a user-scope hook, ~/.claude/hooks/teammate-cleanup.py (TeammateIdle, Stop, and PostToolUse for SendMessage), marks a teammate idle when it goes idle and clears the mark when the lead sends it work. When a team lead ends a turn while marked teammates are alive, it blocks once and names them. It never blocks twice in a row, never fires outside a lead's session, and does none of the steps above itself. -->
