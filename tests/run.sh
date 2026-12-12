@@ -186,12 +186,22 @@ check "installer is idempotent" test -z "$(cd "$TMP" && CLAUDE_DIR="$CLAUDE_DIR"
 
 # Settings and skills.
 check "settings.example.json parses" quiet jq -e '.hooks.SessionEnd' "$REPO/settings.example.json"
+while read -r cmd; do  # each hook the example settings run is a script in hooks/
+  check "settings hook ${cmd##*/} is in hooks/" test -x "$REPO/hooks/${cmd##*/}"
+done < <(jq -r '.. | objects | select(.type? == "command") | .command | split(" ")[0]' "$REPO/settings.example.json" | sort -u)
 for rule in 'Bash(vercel deploy --prod:*)' 'Bash(git push origin main:*)' 'Bash(git push origin HEAD:main:*)'; do
   check "settings soft-deny $rule" quiet jq -e --arg r "$rule" ".autoMode.soft_deny | index(\$r)" "$REPO/settings.example.json"
 done
 for skill in "$REPO"/skills/*/; do
   check "skill $(basename "$skill") validates" quiet python3 -I "$REPO/skills/video-to-skill/scripts/validate_skill.py" "$skill"
 done
+
+# CLAUDE.md drift: every hook it names ships in hooks/, and it stays within a line budget,
+# since longer files are followed less closely and every session pays for each line.
+while read -r ref; do
+  check "CLAUDE.md's ${ref} is in hooks/" test -f "$REPO/hooks/${ref##*/}"
+done < <(grep -oE "(~|\\\$HOME)/\\.claude/hooks/[A-Za-z0-9._-]+" "$REPO/CLAUDE.md" | sort -u)
+check "CLAUDE.md has at most 120 lines" test "$(wc -l <"$REPO/CLAUDE.md")" -le 120
 
 # Client names: the repository is public. The list stays outside it, so a clone without one (CI) skips the scan.
 if [ -s "$NAMES_FILE" ]; then
