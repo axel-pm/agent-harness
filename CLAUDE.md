@@ -66,7 +66,7 @@ A reviewer from another vendor, which hasn't seen how the work was written, read
   - any other diff a teammate or subagent hands back for merging.
 - **High-stakes:** security, sign-in and permissions, secrets, a data or schema migration, money, a change across services, or a release that reaches production.
 - **Skip:**
-  - read-only lookups and research handbacks, which change nothing;
+  - read-only lookups and research handbacks outside the high-stakes list, which change nothing;
   - work whose brief, or the user, forbids sending its content to outside services. Tell the user you skipped the review and why.
 - **The command,** from the worktree that holds the work, read-only, with the model named on the command line:
   `codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s read-only -o <scratchpad>/codex-<name>.md "<prompt>" < /dev/null`

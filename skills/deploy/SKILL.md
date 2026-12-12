@@ -14,20 +14,21 @@ Typing `/deploy` starts this workflow. Every stop condition below still applies,
 
 1. **Locate the app.** APP_DIR = the directory whose `package.json` has a `build` script: the repo root if it qualifies, otherwise the first match under `apps/*/`. If none found, abort: "No buildable app found."
 
-2. **Verify branch.** Run `git branch --show-current`. If a `dev` branch exists (`git show-ref --verify --quiet refs/heads/dev`), require being on `dev`; abort otherwise: "Switch to dev first." If there is no `dev` branch, require being on `main`; abort otherwise: "Switch to main, or create dev."
+2. **Verify branch.** Run `git branch --show-current`. If a `dev` branch exists (`git show-ref --verify --quiet refs/heads/dev`), require being on `dev`; abort otherwise: "Switch to dev first." If there is no `dev` branch, require being on the production branch (step 4, usually `main`); abort otherwise: "Switch to the production branch, or create dev."
 
 3. **Check for uncommitted changes.** Run `git status --porcelain`. If non-empty (excluding untracked), abort: "Uncommitted changes — commit or stash first."
 
 4. **Work out what ships and how, before anything moves.** All of this runs on the current branch, so an abort here leaves the repo as it was.
-   - **CANDIDATE** is `dev` if it exists, otherwise `main`. It is the commit that gets built, audited, tested and shipped, unchanged.
-   - **Ship path.** If there's no `.vercel/project.json`, abort: "Not linked to a Vercel project — run `vercel link` first." If the Vercel project deploys from a git remote, the path is **git integration**, and REMOTE is that remote: usually `origin`, but use the one whose URL matches the repository the Vercel project is connected to. Otherwise the path is **CLI deploy**.
-   - **BASE** is what production runs now, as far as git knows: `REMOTE/main` after `git fetch REMOTE` for git integration; otherwise local `main` when CANDIDATE is `dev`; otherwise there is none. RANGE = `BASE..CANDIDATE`.
-   - **Fast-forward only.** If `main`, or `REMOTE/main` with git integration, has commits that CANDIDATE lacks (`git merge-base --is-ancestor <ref> CANDIDATE` fails), abort: "main has commits that dev doesn't — bring main up to date, merge it into dev, test, then run /deploy again." With no `dev`, say to pull `REMOTE/main` into `main` instead. Promotion is then a fast-forward, so the tree checked below is exactly the tree that ships.
-   - **Nothing new.** If BASE exists, RANGE is empty, and production already runs BASE, say "Nothing new to deploy." and stop.
+   - **Ship path.** If there's no `.vercel/project.json`, abort: "Not linked to a Vercel project — run `vercel link` first." If the Vercel project deploys from a git remote, the path is **git integration**: REMOTE is that remote (usually `origin`; use the one whose URL matches the project's repository) and PROD is the project's production branch (usually `main`). Otherwise the path is **CLI deploy** and PROD is `main`. The CLI uploads the working tree, so on that path `git status --porcelain` must be empty, untracked files included; abort otherwise: "Untracked files — commit, remove or ignore them first."
+   - **CANDIDATE** is `dev` if it exists, otherwise PROD. Record CANDIDATE_SHA = `git rev-parse CANDIDATE`. Every check below runs on that commit, and only that commit ships.
+   - **Worktrees.** If PROD is checked out in another worktree (`git worktree list`), abort and say where.
+   - **BASE** is the commit production runs now: the git commit SHA of the current production deployment (`vercel inspect` or `vercel ls`), if known and present locally. Otherwise there is no BASE. RANGE = `BASE..CANDIDATE_SHA`.
+   - **Fast-forward only.** With git integration, run `git fetch REMOTE` and record REMOTE_SHA = `REMOTE/PROD`; if PROD doesn't exist on REMOTE yet (a first deploy), skip it below and note it for the question. If local PROD or `REMOTE/PROD` has commits that CANDIDATE_SHA lacks (`git merge-base --is-ancestor <ref> CANDIDATE_SHA` fails), abort: "PROD has commits that dev doesn't — bring it up to date, merge it into dev, test, then run /deploy again." With no `dev`, say to pull `REMOTE/PROD` first. Promotion is then a fast-forward, so the tree checked below is the tree that ships.
+   - **Nothing new.** If CANDIDATE_SHA is BASE, say "Production already runs this commit." and stop.
 
 5. **Verify build.** In APP_DIR run `npx next build` (or `npm run build` if it's not a Next.js app). If it fails, abort: "Build failed — fix errors before deploying."
 
-6. **Security audit.** Runs on CANDIDATE before anything is promoted. Sort every finding into a **blocker** or a **warning**. Any blocker aborts the deploy: "Security audit failed — fix before deploying.", followed by the blockers. Warnings never block; they go in the report. If the user passed `skip-audit`, run the audit anyway but don't block: put the blockers at the top of the report. RANGE comes from step 4; with no BASE, check every tracked file instead of the lines RANGE adds, and run gitleaks without `--log-opts`. Never print a secret: show a file and line, and at most the first 4 characters of a match followed by `…`.
+6. **Security audit.** Runs on CANDIDATE_SHA before anything is promoted. Sort every finding into a **blocker** or a **warning**. Any blocker aborts the deploy: "Security audit failed — fix before deploying.", followed by the blockers. Warnings never block; they go in the report. If the user passed `skip-audit`, run the audit anyway but don't block: put the blockers at the top of the report. RANGE comes from step 4; with no BASE, check every tracked file instead of the lines RANGE adds, and run gitleaks without `--log-opts`. Never print a secret: show a file and line, and at most the first 4 characters of a match followed by `…`.
 
    a. **Secret files in git.** `git ls-files` lists a `.env*` file (other than `.env.example`, `.env.sample` or `.env.template`), `*.pem`, `*.p12`, `*.pfx`, `*.key` or `id_rsa*`: blocker.
 
@@ -70,23 +71,22 @@ Typing `/deploy` starts this workflow. Every stop condition below still applies,
 
 7. **Run E2E tests — only if Playwright is configured.** If a `playwright.config.*` exists in APP_DIR or the repo root, run `npx playwright test --reporter=line` from that directory (timeout: 180s). If any test fails, abort: "E2E tests failed — fix before deploying." Report the pass count. If there is no Playwright config, skip and note "No E2E suite — skipped."
 
-8. **Ask once, before anything moves.** The checks have passed, and no branch has moved. Ask the user once, with the AskUserQuestion tool if it's available, otherwise as a plain question, and wait for the answer. Auto mode won't ask at the ship command, because a typed `/deploy` counts as the user's explicit request. Say what will ship, the commits from `git log RANGE --oneline` (with no BASE, the branch and its latest commit), and which command will run (`git push REMOTE main` or `vercel deploy --prod --yes`). On a no, say that nothing changed, no branch moved and nothing shipped, and stop.
+8. **Ask once, before anything moves.** The checks have passed, and no branch has moved. Ask the user once, with the AskUserQuestion tool if it's available, otherwise as a plain question, and wait for the answer. Auto mode won't ask at the ship command, because a typed `/deploy` counts as the user's explicit request. Name CANDIDATE_SHA, the commits from `git log RANGE --oneline` (with no BASE, say production's commit is unknown and the whole tree was audited), and the destination: `git push REMOTE CANDIDATE_SHA:PROD` (say so if it creates PROD on REMOTE) or `vercel deploy --prod --yes`. Ship only on a clear yes to that commit and destination. Anything else, such as "hold on" or a question back, means not yet: answer it or ask again, and don't ship. On a no, say that nothing changed and stop.
 
-9. **Promote and ship.**
-   - **With `dev`:** `git checkout main`, then `git merge --ff-only dev`. If the merge fails, run `git checkout dev` and abort with git's message.
-   - **Git integration:** `git push REMOTE main`. Vercel deploys it.
-   - **CLI deploy:** on `main`, `vercel deploy --prod --yes`.
-   - If the ship command fails, return to `dev` if it exists and report the error. If `main` was fast-forwarded, say that local `main` moved but production didn't.
+9. **Promote and ship.** From here, every exit, success or failure, returns to `dev` if it exists.
+   - **Nothing moved:** CANDIDATE still points at CANDIDATE_SHA and, with git integration, `REMOTE/PROD` is still REMOTE_SHA (or still absent) after `git fetch REMOTE`. Otherwise abort: "Something moved since the checks — run /deploy again."
+   - **With `dev`:** `git checkout PROD`, then `git merge --ff-only CANDIDATE_SHA`. If either fails, abort with git's message and don't ship.
+   - **Git integration:** `git push REMOTE CANDIDATE_SHA:PROD`. If git reports it up to date but production doesn't run CANDIDATE_SHA (an earlier push whose build failed), say so and suggest redeploying that commit from Vercel, instead of reporting success.
+   - **CLI deploy:** on PROD, `vercel deploy --prod --yes`.
+   - If the ship command fails, report the error.
 
-10. **Check production, then return to `dev`.** Only if APP_DIR's `package.json` has an `audit:security` script:
-    - Wait until the deployment just shipped is Ready and serving the production domain (`vercel inspect <deployment URL>`, with the URL from the ship output or `vercel ls`).
-    - Still on `main`, from APP_DIR, run `npm run audit:security -- <production URL>`, so the released version of the script checks the released deployment. A production run makes no form submissions.
+10. **Check production** (only if APP_DIR's `package.json` has an `audit:security` script).
+    - Find the deployment for CANDIDATE_SHA (`vercel ls`, `vercel inspect`) and wait until it is Ready and serving the production domain. Stop waiting if its build errors or after about 10 minutes, and say which.
+    - Still on PROD, from APP_DIR, run `npm run audit:security -- <production URL>`, so the released version of the script checks the released deployment. A production run makes no form submissions.
     - The deploy has shipped by then, so a failure here can't stop it. Put any FAIL lines at the top of the report, give the rollback command (`vercel rollback`), and don't roll back without the user's word.
 
-    Then, with or without this check, return to `dev` if it exists.
-
 11. **Report.**
-    - The commits shipped (`git log RANGE --oneline`), or the branch and commit when there was no BASE
+    - CANDIDATE_SHA and the commits shipped (`git log RANGE --oneline`), or "production's previous commit unknown"
     - Security audit:
       - blockers (normally none, unless `skip-audit` was passed);
       - warnings, one line each;
