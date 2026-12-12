@@ -143,9 +143,9 @@ check "cleanup hook is silent on a bad payload" test -z "$out"
 # codex exec guard: the review form from CLAUDE.md passes, and each missing part is refused.
 codex_form() {  # codex_form [part to leave out]: the standard review command
   local parts=("codex exec" "-m gpt-6.2-sol" "-c 'model_reasoning_effort=\"medium\"'" "-s read-only"
-    "-o /tmp/x.md \"prompt\"" "< /dev/null") out=() part
-  for part in "${parts[@]}"; do [ "$part" = "${1:-}" ] || out+=("$part"); done
-  echo "${out[*]}"
+    "-o /tmp/x.md \"prompt\"" "< /dev/null") kept=() part
+  for part in "${parts[@]}"; do [ "$part" = "${1:-}" ] || kept+=("$part"); done
+  echo "${kept[*]}"
 }
 guard() {  # guard <command> [event]: exit code of the guard; its stderr goes to $TMP/guard.err
   jq -n --arg c "$1" --arg e "${2:-PreToolUse}" '{hook_event_name: $e, tool_name: "Bash", tool_input: {command: $c}}' |
@@ -205,6 +205,20 @@ done
 for skill in "$REPO"/skills/*/; do
   check "skill $(basename "$skill") validates" quiet python3 -I "$REPO/skills/video-to-skill/scripts/validate_skill.py" "$skill"
 done
+# A description with no trigger cue fails, unless only the user can start the skill.
+make_skill() {  # make_skill <name> [extra frontmatter line]
+  mkdir -p "$TMP/skills/$1"
+  printf -- '---\nname: %s\ndescription: Formats release notes from the merged pull requests.\n%s\n---\n\n%s\n' \
+    "$1" "${2:-}" "Read the merged pull requests since the last tag, group them by label, and write one line each." \
+    >"$TMP/skills/$1/SKILL.md"
+}
+validate() { python3 -I "$REPO/skills/video-to-skill/scripts/validate_skill.py" "$TMP/skills/$1"; }
+make_skill no-trigger
+out=$(validate no-trigger); code=$?
+check "validator fails a skill with no trigger cue" test "$code" -eq 1
+check "validator says the trigger cue is missing" grep -q "trigger cue" <<<"$out"
+make_skill user-only "disable-model-invocation: true"
+check "validator passes a user-only skill with no trigger cue" quiet validate user-only
 
 # CLAUDE.md drift: every hook it names ships in hooks/, and it stays within a line budget,
 # since longer files are followed less closely and every session pays for each line.

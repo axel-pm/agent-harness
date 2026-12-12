@@ -71,9 +71,13 @@ def check(target):
     else:
         if len(desc) > MAX_DESC:
             warnings.append(f"description is long ({len(desc)} chars) — keep it tight")
-        if not re.search(r"[Uu]se (this|when)|when the user|for (ing|when)", desc) and \
+        # The model decides from the description alone when to load a skill, so a skill it may
+        # start needs a trigger cue. A skill only the user starts (/name) doesn't.
+        user_only = fm.get("disable-model-invocation", "").strip().strip("'\"").lower() == "true"
+        if not user_only and not re.search(r"[Uu]se (this|when)|when the user|for (ing|when)", desc) and \
            "when" not in desc.lower():
-            warnings.append("description has no 'use when …' trigger cues — may not fire reliably")
+            problems.append("description has no 'use when …' trigger cue, so the model can't tell when to "
+                            "load it; add one, or set `disable-model-invocation: true` if only the user starts it")
 
     body = text[text.find("---", 3) + 3:].strip()
     if len(body) < 80:
