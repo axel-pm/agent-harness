@@ -417,6 +417,8 @@ make_skill commented "disable-model-invocation: true # only from /commented"
 check "validator reads disable-model-invocation past a YAML comment" quiet validate commented
 make_skill quoted-hash 'disable-model-invocation: "true # not a comment"'
 check "validator keeps a # inside quotes" validate_fails quoted-hash
+make_skill comment-cue "" "Formats release notes. # Use when testing"
+check "validator doesn't take a cue from a YAML comment" validate_fails comment-cue
 
 # CLAUDE.md drift: every hook it names ships in hooks/, every rule a hook cites is one of its
 # headings, and it stays within a line budget, since longer files are followed less closely

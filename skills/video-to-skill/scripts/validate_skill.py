@@ -46,12 +46,16 @@ def parse_frontmatter(text):
 
 
 def yaml_scalar(raw):
-    """A one-line YAML value as YAML reads it: quotes removed, or a # comment dropped."""
+    """A YAML value as YAML reads it, near enough for these checks: a block scalar's text
+    (after > or |, where # is just text), a quoted value without its quotes, or a plain
+    value up to a # comment."""
     raw = raw.strip()
+    if raw[:1] in (">", "|"):
+        return raw.split("\n", 1)[1].strip() if "\n" in raw else ""
     if raw[:1] in ("'", '"'):
         end = raw.find(raw[0], 1)
         return raw[1:end] if end > 0 else raw[1:]
-    return re.sub(r"(^|\s)#.*$", "", raw).strip()
+    return re.split(r"(?:^|\s)#", raw, maxsplit=1)[0].strip()
 
 
 def check(target):
@@ -68,7 +72,7 @@ def check(target):
         return problems, warnings
 
     name = fm.get("name", "")
-    desc = fm.get("description", "")
+    desc = yaml_scalar(fm.get("description", ""))
     if not name:
         problems.append("frontmatter: missing `name`")
     elif not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name):
