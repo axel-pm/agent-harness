@@ -8,6 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Fails if shellcheck is missing, rather than skipping.
+      # Fails if shellcheck is missing, rather than skipping. Strict on purpose: info notes fail too,
+      # because they usually flag a real quoting slip. Excuse a deliberate one with a local disable and a reason.
       - run: shellcheck hooks/*.sh install.sh tests/run.sh scripts/no-client-names.sh
       - run: tests/run.sh
