@@ -15,7 +15,9 @@
     "soft_deny": [
       "$defaults",
       "Bash(supabase db push:*)",
-      "Bash(vercel deploy --prod:*)"
+      "Bash(vercel deploy --prod:*)",
+      "Bash(git push origin main:*)",
+      "Bash(git push origin HEAD:main:*)"
     ]
   },
   "hooks": {

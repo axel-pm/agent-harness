@@ -149,6 +149,9 @@ check "installer is idempotent" test -z "$(cd "$TMP" && CLAUDE_DIR="$CLAUDE_DIR"
 
 # Settings and skills.
 check "settings.example.json parses" quiet jq -e '.hooks.SessionEnd' "$REPO/settings.example.json"
+for rule in 'Bash(vercel deploy --prod:*)' 'Bash(git push origin main:*)' 'Bash(git push origin HEAD:main:*)'; do
+  check "settings soft-deny $rule" quiet jq -e --arg r "$rule" ".autoMode.soft_deny | index(\$r)" "$REPO/settings.example.json"
+done
 for skill in "$REPO"/skills/*/; do
   check "skill $(basename "$skill") validates" quiet python3 -I "$REPO/skills/video-to-skill/scripts/validate_skill.py" "$skill"
 done
