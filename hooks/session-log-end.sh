@@ -12,8 +12,10 @@ HERE=$(dirname "$0")
 STATE="$HOME/.claude/hooks"
 
 payload=$(cat)
-# Never summarise the summariser's own `claude -p` session.
+# Never summarise the summariser's own `claude -p` session, or a teammate's session
+# (the lead's session covers the work, and each teammate would add its own draft).
 [ -n "$SESSION_LOG_CHILD" ] && exit 0
+[ -n "${CLAUDE_CODE_USER_DELEGATED_SESSION:-}" ] && exit 0
 { [ -n "$SESSION_LOG_FILE" ] && [ -f "$SESSION_LOG_FILE" ]; } || exit 0
 
 cwd=$(printf '%s' "$payload" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("cwd",""))' 2>/dev/null)

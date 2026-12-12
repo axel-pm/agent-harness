@@ -66,6 +66,9 @@ check "start hook skips a sibling folder" test -z "$(payload "$TMP/workshop" | "
 check "start hook skips the child session" test -z "$(payload "$TMP/work/app" | SESSION_LOG_CHILD=1 "$REPO/hooks/session-log-start.sh")"
 payload "$TMP/work/app" | SESSION_LOG_CHILD=1 "$REPO/hooks/session-log-end.sh"
 check "end hook skips the child session" test ! -e "$HOME/.claude/hooks/logs/session-log.log"
+# DRY_RUN keeps a failing check from calling the real `claude`.
+payload "$TMP/work/app" | CLAUDE_CODE_USER_DELEGATED_SESSION=1 SESSION_LOG_DRY_RUN=1 "$REPO/hooks/session-log-end.sh"
+check "end hook skips a teammate session" test ! -e "$HOME/.claude/hooks/logs/session-log.log"
 
 # Summariser: only the user's and Claude's own words reach the model.
 printf '%s' "$(payload "$TMP" "$REPO/tests/fixtures/transcript.jsonl")" >"$TMP/payload.json"
