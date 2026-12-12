@@ -98,7 +98,8 @@ check "summariser adds nothing when claude says NONE" grep -q "nothing worth kee
 # blocks the lead's Stop once per idle teammate it hasn't named yet.
 mkdir -p "$HOME/.claude/teams/demo-team"
 cp "$REPO/tests/fixtures/team-config.json" "$HOME/.claude/teams/demo-team/config.json"
-MARKS="$HOME/.claude/hooks/state/teammate-idle/demo-team"
+key() { printf '%s' "$1" | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:32])'; }
+MARKS="$HOME/.claude/hooks/state/teammate-idle/$(key demo-team)"
 cleanup() { "$REPO/hooks/teammate-cleanup.py" "$@"; }
 mate_idle() {  # mate_idle <teammate> [team]
   jq -n --arg m "$1" --arg t "${2:-demo-team}" \
@@ -113,12 +114,12 @@ lead_stop() {  # lead_stop [session] [stop_hook_active]
 decision() { jq -r '.decision // empty'; }
 
 mate_idle builder
-check "cleanup hook marks an idle teammate" test -f "$MARKS/builder"
+check "cleanup hook marks an idle teammate" test -f "$MARKS/$(key builder)"
 lead_send builder '"Next task: the parser."'
-check "a plain message clears the idle mark" test ! -e "$MARKS/builder"
+check "a plain message clears the idle mark" test ! -e "$MARKS/$(key builder)"
 mate_idle builder
 lead_send "builder [ref1]" '{"type":"shutdown_request","reason":"done"}'
-check "a shutdown request keeps the idle mark" test -f "$MARKS/builder"
+check "a shutdown request keeps the idle mark" test -f "$MARKS/$(key builder)"
 check "Stop is silent when stop_hook_active is set" test -z "$(lead_stop lead-session true)"
 check "Stop is silent outside the lead's session" test -z "$(lead_stop mate-session)"
 out=$(lead_stop); code=$?
@@ -156,6 +157,23 @@ mate_idle "a+b" plus-team
 check "teammates a+b and ab don't share a mark" grep -q "idle: a+b\." <<<"$(lead_stop lead-2 | jq -r .reason)"
 mate_idle ab plus-team
 check "ab going idle is new after a+b" grep -q "idle: a+b, ab\." <<<"$(lead_stop lead-2 | jq -r .reason)"
+# Marks are named by a hash of the name: case-stable on a case-insensitive volume, and short
+# enough for any name. The log of unreadable payloads can't take a team's place either.
+long=$(python3 -c 'print("é" * 43)')  # 258 bytes once percent-encoded, over the 255 limit
+mkdir -p "$HOME/.claude/teams/case-team" "$HOME/.claude/teams/log-team"
+jq -n --arg long "$long" '{name: "case-team", leadSessionId: "lead-3",
+  members: [{name: "team-lead"}, {name: "Builder", joinedAt: 0}, {name: "builder", joinedAt: 0}, {name: $long, joinedAt: 0}]}' \
+  >"$HOME/.claude/teams/case-team/config.json"
+mate_idle Builder case-team
+check "teammates Builder and builder don't share a mark" grep -q "idle: Builder\." <<<"$(lead_stop lead-3 | jq -r .reason)"
+mate_idle "$long" case-team
+check "a teammate with a long accented name is marked idle" grep -qF "$long" <<<"$(lead_stop lead-3 | jq -r .reason)"
+jq -n '{name: "unrecognised-payloads.log", leadSessionId: "lead-4", members: [{name: "team-lead"}, {name: "builder", joinedAt: 0}]}' \
+  >"$HOME/.claude/teams/log-team/config.json"
+echo '{}' | cleanup idle
+mate_idle builder unrecognised-payloads.log
+check "a team named like the payload log still gets its marks" \
+  grep -q "idle: builder\." <<<"$(lead_stop lead-4 | jq -r .reason)"
 out=$(echo 'not json' | cleanup stop); code=$?
 check "cleanup hook exits 0 on a bad payload" test "$code" -eq 0
 check "cleanup hook is silent on a bad payload" test -z "$out"

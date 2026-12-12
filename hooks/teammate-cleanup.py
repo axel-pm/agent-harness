@@ -14,19 +14,20 @@ which idle teammates it last blocked on, and blocks again only when a teammate i
 named goes idle. So a teammate the lead keeps on purpose costs one block, not one per turn.
 Every other path exits 0 silently.
 """
+import hashlib
 import json
 import os
 import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import quote
 
 TEAMS = Path.home() / ".claude" / "teams"
 STATE = Path.home() / ".claude" / "hooks" / "state" / "teammate-idle"
-# What Stop last blocked on, one file per lead session. The "+" keeps this folder apart from
-# the per-team folders beside it: enc() turns "+" into "%2B", so no team name can collide.
+# What Stop last blocked on, one file per lead session. enc() only makes 32 hex digits, so
+# neither this folder nor the log of payloads it can't read can share a name with a team folder.
 BLOCKED = STATE / "+last-blocked"
+UNRECOGNISED_LOG = STATE / "unrecognised-payloads.log"
 
 
 def payload():
@@ -37,13 +38,13 @@ def payload():
 
 
 def enc(name):
-    """One path component for a team, teammate or session name. Percent-encoding is
-    one-to-one, so no two names share a file, and none can hold a "/". Empty, "." and ".."
-    are refused, so no name can stand for STATE or its parent."""
-    s = quote(str(name), safe="")
-    if s in ("", ".", ".."):
+    """One path component for a team, teammate or session name: the first 32 hex digits of
+    its SHA-256. Always 32 bytes, so a long name fits a file system's limit; lowercase, so
+    "Builder" and "builder" stay apart on a case-insensitive volume; and never ".", ".."
+    or a "/". A missing or empty name is refused."""
+    if name is None or str(name) == "":
         raise ValueError(f"unusable name: {name!r}")
-    return s
+    return hashlib.sha256(str(name).encode("utf-8")).hexdigest()[:32]
 
 
 def in_state(path):
@@ -74,7 +75,7 @@ def on_idle(p):
     mate = p.get("teammate_name") or p.get("teammateName") or p.get("agent_name")
     if not team or not mate:  # field names not as expected: log the keys so the hook can be fixed
         STATE.mkdir(parents=True, exist_ok=True)
-        with open(STATE / "unrecognised-payloads.log", "a") as f:
+        with open(UNRECOGNISED_LOG, "a") as f:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {sorted(p.keys())}\n")
         return
     f = in_state(STATE / enc(team) / enc(mate))
