@@ -32,6 +32,46 @@
             "statusMessage": "Checking for unsurfaced unknowns..."
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(codex exec*)",
+            "command": "$HOME/.claude/hooks/codex-exec-guard.py",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "if": "Bash(codex e *)",
+            "command": "$HOME/.claude/hooks/codex-exec-guard.py",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(codex exec*)",
+            "command": "$HOME/.claude/hooks/codex-exec-guard.py",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "if": "Bash(codex e *)",
+            "command": "$HOME/.claude/hooks/codex-exec-guard.py",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
       }
     ],
     "SessionStart": [

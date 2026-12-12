@@ -130,6 +130,43 @@ out=$(echo 'not json' | cleanup stop); code=$?
 check "cleanup hook exits 0 on a bad payload" test "$code" -eq 0
 check "cleanup hook is silent on a bad payload" test -z "$out"
 
+# codex exec guard: the review form from CLAUDE.md passes, and each missing part is refused.
+codex_form() {  # codex_form [part to leave out]: the standard review command
+  local parts=("codex exec" "-m gpt-6.2-sol" "-c 'model_reasoning_effort=\"medium\"'" "-s read-only"
+    "-o /tmp/x.md \"prompt\"" "< /dev/null") out=() part
+  for part in "${parts[@]}"; do [ "$part" = "${1:-}" ] || out+=("$part"); done
+  echo "${out[*]}"
+}
+guard() {  # guard <command> [event]: exit code of the guard; its stderr goes to $TMP/guard.err
+  jq -n --arg c "$1" --arg e "${2:-PreToolUse}" '{hook_event_name: $e, tool_name: "Bash", tool_input: {command: $c}}' |
+    "$REPO/hooks/codex-exec-guard.py" 2>"$TMP/guard.err" >"$TMP/guard.out"
+}
+allowed() {  # allowed <command> [event]: exit 0, no output
+  guard "$@" && test ! -s "$TMP/guard.err" -a ! -s "$TMP/guard.out"
+}
+refused() {  # refused <text in the reason> <command> [event]: exit 2, a one-line reason naming the problem
+  local want=$1; shift
+  guard "$@"; local code=$?
+  test "$code" -eq 2 && test "$(wc -l <"$TMP/guard.err")" -eq 1 && grep -qF -- "$want" "$TMP/guard.err"
+}
+check "codex guard allows the standard form" allowed "$(codex_form)"
+check "codex guard allows it after cd ... &&" allowed "cd /repo/.worktrees/x && $(codex_form)"
+check "codex guard allows other commands" allowed "git status && ls -la"
+check "codex guard allows a quoted mention" allowed "git commit -m 'codex exec review is refused'"
+check "codex guard refuses codex exec review" refused "codex exec review" "codex exec review --base main"
+check "codex guard refuses a missing -m" refused "missing -m <model>" "$(codex_form "-m gpt-6.2-sol")"
+check "codex guard refuses a missing effort" refused "model_reasoning_effort" \
+  "$(codex_form "-c 'model_reasoning_effort=\"medium\"'")"
+check "codex guard refuses a missing -s read-only" refused "-s read-only" "$(codex_form "-s read-only")"
+check "codex guard refuses another sandbox" refused "-s read-only" "$(codex_form "-s read-only") -s workspace-write"
+check "codex guard refuses a missing < /dev/null" refused "< /dev/null" "$(codex_form "< /dev/null")"
+check "codex guard refuses a bad call after cd ... &&" refused "< /dev/null" "cd /x && $(codex_form "< /dev/null")"
+check "codex guard refuses the codex e alias too" refused "missing -m" "codex e prompt"
+check "codex guard allows the form in a skill's command" allowed "$(codex_form)" PreSkillShellCommand
+check "codex guard refuses in a skill's command" refused "< /dev/null" "$(codex_form "< /dev/null")" PreSkillShellCommand
+guard_bad_payload() { echo "not json" | "$REPO/hooks/codex-exec-guard.py"; }
+check "codex guard allows a payload it can't read" quiet guard_bad_payload
+
 # Installer: links everything, backs up what was there, and can run twice. Run it from
 # another folder, as a user would.
 CLAUDE_DIR="$TMP/claude"
