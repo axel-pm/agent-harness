@@ -296,14 +296,20 @@ check "installer leaves no stray links" test -z "$(find "$CLAUDE_DIR" -name '\**
 check "installer backs up what it replaces" grep -qx old "$CLAUDE_DIR"/backups/agent-harness-*/CLAUDE.md
 check "installer is idempotent" test -z "$(cd "$TMP" && CLAUDE_DIR="$CLAUDE_DIR" CODEX_DIR="$CODEX_DIR" "$REPO/install.sh")"
 # The guards import hooks/shellwords.py from their real folder, so they still work through the links.
+# A guard that can't import its helper refuses a teammate's risky-looking command, so the
+# allowed command must look risky too, and the refusal must give the guard's real reason.
 linked_guard() {  # linked_guard <script> <command>: exit code of the linked guard in a subagent session
   jq -n --arg c "$2" '{agent_type: "general-purpose", cwd: "/", tool_input: {command: $c}}' |
-    "$CLAUDE_DIR/hooks/$1" 2>/dev/null
+    "$CLAUDE_DIR/hooks/$1" 2>"$TMP/linked.err"
 }
-linked_guard codex-exec-guard.py "codex exec review --base main"; code=$?
-check "linked codex guard finds its helper" test "$code" -eq 2
-linked_guard teammate-guard.py "git push"; code=$?
-check "linked teammate guard finds its helper" test "$code" -eq 2
+linked_refuses() { linked_guard "$1" "$2"; test $? -eq 2 && grep -qF -- "$3" "$TMP/linked.err"; }
+linked_allows() { linked_guard "$1" "$2" && test ! -s "$TMP/linked.err"; }
+check "linked codex guard gives its own reason" \
+  linked_refuses codex-exec-guard.py "codex exec review --base main" "refused: \`codex exec review\` takes no prompt"
+check "linked codex guard allows the standard form" linked_allows codex-exec-guard.py "$(codex_form)"
+check "linked teammate guard gives its own reason" linked_refuses teammate-guard.py "git push" "refused git push:"
+check "linked teammate guard allows a commit that mentions a push" \
+  linked_allows teammate-guard.py "git commit -m 'push it later'"
 
 # Settings and skills.
 SETTINGS="$REPO/settings.example.json"
@@ -361,12 +367,27 @@ check "validator says the trigger cue is missing" grep -q "trigger cue" <<<"$out
 make_skill user-only "disable-model-invocation: true"
 check "validator passes a user-only skill with no trigger cue" quiet validate user-only
 
-# CLAUDE.md drift: every hook it names ships in hooks/, and it stays within a line budget,
-# since longer files are followed less closely and every session pays for each line.
+# CLAUDE.md drift: every hook it names ships in hooks/, every rule a hook cites is one of its
+# headings, and it stays within a line budget, since longer files are followed less closely
+# and every session pays for each line.
+hook_refs() {  # hook_refs <file>: each hooks/<path> it names, as ~/.claude/hooks/, $HOME/.claude/hooks/ or hooks/
+  grep -oE "(^|[^A-Za-z0-9._/-]|~/\\.claude/|\\\$HOME/\\.claude/)hooks/[A-Za-z0-9._/-]*[A-Za-z0-9_-]" "$1" |
+    sed 's|.*hooks/|hooks/|' | sort -u
+}
+logical_lines() { grep -c '' "$1"; }  # counts a last line with no newline, unlike wc -l
+printf "Run \`hooks/missing.py\`, then ~/.claude/hooks/a.py and \$HOME/.claude/hooks/b.sh. Not .git/hooks/pre-push." \
+  >"$TMP/drift.md"
+check "drift check finds every form of hooks/ path, and no other" \
+  test "$(hook_refs "$TMP/drift.md" | tr '\n' ' ')" = "hooks/a.py hooks/b.sh hooks/missing.py "
+{ seq 120; printf 121; } >"$TMP/long.md"
+check "line budget counts a last line with no newline" test "$(logical_lines "$TMP/long.md")" -eq 121
 while read -r ref; do
-  check "CLAUDE.md's ${ref} is in hooks/" test -f "$REPO/hooks/${ref##*/}"
-done < <(grep -oE "(~|\\\$HOME)/\\.claude/hooks/[A-Za-z0-9._-]+" "$REPO/CLAUDE.md" | sort -u)
-check "CLAUDE.md has at most 120 lines" test "$(wc -l <"$REPO/CLAUDE.md")" -le 120
+  check "CLAUDE.md's $ref is in the repo" test -e "$REPO/$ref"
+done < <(hook_refs "$REPO/CLAUDE.md")
+while read -r rule; do
+  check "hooks cite CLAUDE.md's rule \"$rule\"" grep -qxF "## $rule" "$REPO/CLAUDE.md"
+done < <(grep -hoE 'CLAUDE\.md, \\?"[^"\\]+' "$REPO"/hooks/* | sed -E 's/^CLAUDE\.md, \\?"//' | sort -u)
+check "CLAUDE.md has at most 120 lines" test "$(logical_lines "$REPO/CLAUDE.md")" -le 120
 
 # Client names: the repository is public. The list stays outside it, so a clone without one (CI) skips the scan.
 if [ -s "$NAMES_FILE" ]; then
