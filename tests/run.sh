@@ -449,7 +449,7 @@ while read -r ref; do
 done < <(hook_refs "$REPO/CLAUDE.md")
 while read -r rule; do
   check "hooks cite CLAUDE.md's rule \"$rule\"" grep -qxF "## $rule" "$REPO/CLAUDE.md"
-done < <(grep -hoE 'CLAUDE\.md, \\?"[^"\\]+' "$REPO"/hooks/* | sed -E 's/^CLAUDE\.md, \\?"//' | sort -u)
+done < <(grep -d skip -hoE 'CLAUDE\.md, \\?"[^"\\]+' "$REPO"/hooks/* | sed -E 's/^CLAUDE\.md, \\?"//' | sort -u)
 check "CLAUDE.md has at most 120 lines" test "$(logical_lines "$REPO/CLAUDE.md")" -le 120
 
 # Client names: the repository is public. The list stays outside it, so a clone without one (CI) skips the scan.
