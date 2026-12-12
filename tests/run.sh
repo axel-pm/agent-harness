@@ -106,7 +106,8 @@ done
 
 # Client names: the repository is public. The list stays outside it, so a clone without one (CI) skips the scan.
 if [ -s "$NAMES_FILE" ]; then
-  check "no client name in the files or any branch's history" quiet env CLIENT_NAMES_FILE="$NAMES_FILE" bash -c 'cd "$1" && scripts/no-client-names.sh' _ "$REPO"
+  names_clean() { (cd "$REPO" && CLIENT_NAMES_FILE="$NAMES_FILE" scripts/no-client-names.sh); }
+  check "no client name in the files or any branch's history" quiet names_clean
 else
   echo "skip no client name check: no list at $NAMES_FILE"
 fi
