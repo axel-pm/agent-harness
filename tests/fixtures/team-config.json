@@ -1,0 +1,11 @@
+{
+  "name": "demo-team",
+  "createdAt": 0,
+  "leadAgentId": "team-lead@demo-team",
+  "leadSessionId": "lead-session",
+  "members": [
+    {"name": "team-lead", "agentType": "team-lead", "joinedAt": 0},
+    {"name": "builder", "agentType": "general-purpose", "joinedAt": 0},
+    {"name": "reviewer", "agentType": "general-purpose", "joinedAt": 0}
+  ]
+}

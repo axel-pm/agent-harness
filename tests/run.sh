@@ -81,6 +81,55 @@ out=$(SESSION_LOG_FILE="$LOG" SESSION_LOG_STATE="$TMP/state.json" SESSION_LOG_PR
   python3 -I "$REPO/hooks/session-log-summarize.py" "$TMP/payload.json")
 check "summariser stops when its prompt file is missing" grep -q "can't read prompt file" <<<"$out"
 
+# Teammate cleanup: marks idle teammates, clears the mark when the lead sends new work, and
+# blocks the lead's Stop once per idle teammate it hasn't named yet.
+mkdir -p "$HOME/.claude/teams/demo-team"
+cp "$REPO/tests/fixtures/team-config.json" "$HOME/.claude/teams/demo-team/config.json"
+MARKS="$HOME/.claude/hooks/state/teammate-idle/demo-team"
+cleanup() { "$REPO/hooks/teammate-cleanup.py" "$@"; }
+mate_idle() {  # mate_idle <teammate>
+  printf '{"session_id":"mate-session","hook_event_name":"TeammateIdle","teammate_name":"%s","team_name":"demo-team"}' "$1" | cleanup idle
+}
+lead_send() {  # lead_send <to> <message as JSON>
+  printf '{"session_id":"lead-session","tool_name":"SendMessage","tool_input":{"to":"%s","message":%s}}' "$1" "$2" | cleanup sent
+}
+lead_stop() {  # lead_stop [session] [stop_hook_active]
+  printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":%s}' "${1:-lead-session}" "${2:-false}" | cleanup stop
+}
+decision() { jq -r '.decision // empty'; }
+
+mate_idle builder
+check "cleanup hook marks an idle teammate" test -f "$MARKS/builder"
+lead_send builder '"Next task: the parser."'
+check "a plain message clears the idle mark" test ! -e "$MARKS/builder"
+mate_idle builder
+lead_send "builder [ref1]" '{"type":"shutdown_request","reason":"done"}'
+check "a shutdown request keeps the idle mark" test -f "$MARKS/builder"
+check "Stop is silent when stop_hook_active is set" test -z "$(lead_stop lead-session true)"
+check "Stop is silent outside the lead's session" test -z "$(lead_stop mate-session)"
+out=$(lead_stop); code=$?
+check "Stop blocks while a teammate is idle" test "$(decision <<<"$out")" = block
+check "Stop exits 0 when it blocks" test "$code" -eq 0
+check "Stop names the idle teammate" grep -q "idle: builder\." <<<"$(jq -r .reason <<<"$out")"
+check "Stop doesn't block twice for the same idle teammates" test -z "$(lead_stop)"
+mate_idle reviewer
+out=$(lead_stop)
+check "Stop blocks again when another teammate goes idle" test "$(decision <<<"$out")" = block
+check "the new block names every idle teammate" grep -q "idle: builder, reviewer\." <<<"$(jq -r .reason <<<"$out")"
+check "Stop stays quiet after that block" test -z "$(lead_stop)"
+lead_send builder '"One more fix, please."'
+check "Stop is silent while the idle set only shrinks" test -z "$(lead_stop)"
+mate_idle builder
+check "a teammate that took new work and went idle again counts as new" test "$(lead_stop | decision)" = block
+lead_send builder '"More."'; lead_send reviewer '"More."'
+check "Stop is silent with no idle teammates" test -z "$(lead_stop)"
+check "an empty idle set clears what Stop last blocked on" test -z "$(ls -A "$HOME/.claude/hooks/state/teammate-idle/+last-blocked")"
+mate_idle reviewer
+check "Stop blocks again after the idle set emptied" test "$(lead_stop | decision)" = block
+out=$(echo 'not json' | cleanup stop); code=$?
+check "cleanup hook exits 0 on a bad payload" test "$code" -eq 0
+check "cleanup hook is silent on a bad payload" test -z "$out"
+
 # Installer: links everything, backs up what was there, and can run twice. Run it from
 # another folder, as a user would.
 CLAUDE_DIR="$TMP/claude"
