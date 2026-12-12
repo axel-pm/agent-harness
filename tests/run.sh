@@ -100,8 +100,9 @@ mkdir -p "$HOME/.claude/teams/demo-team"
 cp "$REPO/tests/fixtures/team-config.json" "$HOME/.claude/teams/demo-team/config.json"
 MARKS="$HOME/.claude/hooks/state/teammate-idle/demo-team"
 cleanup() { "$REPO/hooks/teammate-cleanup.py" "$@"; }
-mate_idle() {  # mate_idle <teammate>
-  printf '{"session_id":"mate-session","hook_event_name":"TeammateIdle","teammate_name":"%s","team_name":"demo-team"}' "$1" | cleanup idle
+mate_idle() {  # mate_idle <teammate> [team]
+  jq -n --arg m "$1" --arg t "${2:-demo-team}" \
+    '{session_id: "mate-session", hook_event_name: "TeammateIdle", teammate_name: $m, team_name: $t}' | cleanup idle
 }
 lead_send() {  # lead_send <to> <message as JSON>
   printf '{"session_id":"lead-session","tool_name":"SendMessage","tool_input":{"to":"%s","message":%s}}' "$1" "$2" | cleanup sent
@@ -139,6 +140,22 @@ check "Stop is silent with no idle teammates" test -z "$(lead_stop)"
 check "an empty idle set clears what Stop last blocked on" test -z "$(ls -A "$HOME/.claude/hooks/state/teammate-idle/+last-blocked")"
 mate_idle reviewer
 check "Stop blocks again after the idle set emptied" test "$(lead_stop | decision)" = block
+# New work, then idle again, with no Stop in between: a new idle episode, so Stop names it again.
+lead_send reviewer '"One more thing."'
+mate_idle reviewer
+check "Stop blocks again when a teammate went idle after new work" test "$(lead_stop | decision)" = block
+# Names can't reach outside the state folder, or share a file.
+mate_idle fixture-marker ".."
+mate_idle fixture-marker "../escape"
+check "a team named .. writes nothing outside the state folder" test ! -e "$HOME/.claude/hooks/state/fixture-marker"
+check "a team name with a slash stays inside the state folder" test ! -e "$HOME/.claude/hooks/state/escape"
+mkdir -p "$HOME/.claude/teams/plus-team"
+jq -n '{name: "plus-team", leadSessionId: "lead-2", members: [{name: "team-lead"}, {name: "a+b", joinedAt: 0}, {name: "ab", joinedAt: 0}]}' \
+  >"$HOME/.claude/teams/plus-team/config.json"
+mate_idle "a+b" plus-team
+check "teammates a+b and ab don't share a mark" grep -q "idle: a+b\." <<<"$(lead_stop lead-2 | jq -r .reason)"
+mate_idle ab plus-team
+check "ab going idle is new after a+b" grep -q "idle: a+b, ab\." <<<"$(lead_stop lead-2 | jq -r .reason)"
 out=$(echo 'not json' | cleanup stop); code=$?
 check "cleanup hook exits 0 on a bad payload" test "$code" -eq 0
 check "cleanup hook is silent on a bad payload" test -z "$out"

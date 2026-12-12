@@ -15,14 +15,17 @@ named goes idle. So a teammate the lead keeps on purpose costs one block, not on
 Every other path exits 0 silently.
 """
 import json
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 TEAMS = Path.home() / ".claude" / "teams"
 STATE = Path.home() / ".claude" / "hooks" / "state" / "teammate-idle"
 # What Stop last blocked on, one file per lead session. The "+" keeps this folder apart from
-# the per-team folders beside it: safe() never produces a "+", so no team name can collide.
+# the per-team folders beside it: enc() turns "+" into "%2B", so no team name can collide.
 BLOCKED = STATE / "+last-blocked"
 
 
@@ -33,8 +36,22 @@ def payload():
         return {}
 
 
-def safe(name):
-    return "".join(c for c in str(name) if c.isalnum() or c in "-_.@")[:120]
+def enc(name):
+    """One path component for a team, teammate or session name. Percent-encoding is
+    one-to-one, so no two names share a file, and none can hold a "/". Empty, "." and ".."
+    are refused, so no name can stand for STATE or its parent."""
+    s = quote(str(name), safe="")
+    if s in ("", ".", ".."):
+        raise ValueError(f"unusable name: {name!r}")
+    return s
+
+
+def in_state(path):
+    """path, after checking that it resolves inside STATE."""
+    root = os.path.realpath(STATE)
+    if not os.path.realpath(path).startswith(root + os.sep):
+        raise ValueError(f"outside the state folder: {path}")
+    return path
 
 
 def lead_teams(session_id):
@@ -60,9 +77,9 @@ def on_idle(p):
         with open(STATE / "unrecognised-payloads.log", "a") as f:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {sorted(p.keys())}\n")
         return
-    d = STATE / safe(team)
-    d.mkdir(parents=True, exist_ok=True)
-    (d / safe(mate)).write_text(str(time.time()))
+    f = in_state(STATE / enc(team) / enc(mate))
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(str(time.time()))
 
 
 def on_sent(p):
@@ -70,28 +87,44 @@ def on_sent(p):
     to, msg = ti.get("to"), ti.get("message")
     if not to or (isinstance(msg, dict) and msg.get("type") == "shutdown_request"):
         return
-    name = safe(str(to).split(" [")[0])
-    for team in lead_teams(p.get("session_id")):
-        tname = safe(team.get("name", ""))
-        f = STATE / tname / name
-        if tname and f.is_file():
+    session_id = p.get("session_id")
+    for team in lead_teams(session_id):
+        try:
+            key = f"{enc(team.get('name', ''))}/{enc(str(to).split(' [')[0])}"
+        except ValueError:
+            continue
+        f = in_state(STATE / key)
+        if f.is_file():
             f.unlink()
+        # New work starts a new idle episode, so Stop may name this teammate again.
+        before = last_blocked(session_id)
+        if key in before:
+            remember_blocked(session_id, before - {key})
 
 
 def last_blocked(session_id):
     try:
-        return set(json.loads((BLOCKED / f"{safe(session_id)}.json").read_text()))
+        keys = json.loads((BLOCKED / f"{enc(session_id)}.json").read_text())
+        return {k for k in keys if isinstance(k, str)}
     except Exception:
         return set()
 
 
 def remember_blocked(session_id, keys):
-    f = BLOCKED / f"{safe(session_id)}.json"
-    if keys:
-        BLOCKED.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps(sorted(keys)))
-    elif f.exists():
-        f.unlink()
+    f = in_state(BLOCKED / f"{enc(session_id)}.json")
+    if not keys:
+        if f.exists():
+            f.unlink()
+        return
+    BLOCKED.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=BLOCKED, prefix=".tmp-")  # write, then swap in whole
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(json.dumps(sorted(keys)))
+        os.replace(tmp, f)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def on_stop(p):
@@ -101,21 +134,28 @@ def on_stop(p):
     teams = lead_teams(session_id)
     if not teams:
         return
-    idle = {}  # "team/name" -> name, so two teams can't share a key
+    idle = {}  # "team/name" (both encoded) -> name, so two teams can't share a key
     for team in teams:
-        tname = safe(team.get("name", ""))
-        if not tname:  # without a name its folder would be STATE itself
-            continue
-        tdir = STATE / tname
-        members = {m.get("name"): m for m in team.get("members", []) if m.get("name") != "team-lead"}
+        try:
+            tname = enc(team.get("name", ""))
+        except ValueError:
+            continue  # a team name that can't be a folder here: leave this team alone
+        members = {}
+        for m in team.get("members", []):
+            try:
+                if m.get("name") != "team-lead":
+                    members[enc(m.get("name"))] = m
+            except ValueError:
+                continue
+        tdir = in_state(STATE / tname)
         if tdir.is_dir():  # forget marks of teammates that already left
             for f in tdir.iterdir():
-                if f.is_file() and f.name not in {safe(n) for n in members}:
-                    f.unlink()
-        for name, m in members.items():
-            f = tdir / safe(name)
-            if f.exists() and f.stat().st_mtime * 1000 >= m.get("joinedAt", 0):
-                idle[f"{tname}/{safe(name)}"] = name
+                if f.is_file() and f.name not in members:
+                    in_state(f).unlink()
+        for key, m in members.items():
+            f = tdir / key
+            if f.is_file() and f.stat().st_mtime * 1000 >= m.get("joinedAt", 0):
+                idle[f"{tname}/{key}"] = m.get("name")
     before = last_blocked(session_id)
     if not set(idle) - before:
         # Nothing new since the last block. Keep only the names still idle, so a teammate
