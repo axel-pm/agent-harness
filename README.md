@@ -8,14 +8,14 @@ The build note explains why each part exists: [Building a harness so a team of o
 
 | Path | What it does |
 |---|---|
-| `CLAUDE.md` | Global instructions. In plan mode, find the decisions the request never made before presenting the plan. Also says how to use the `mattpocock-skills` plugin. |
+| `CLAUDE.md` | Global instructions: find the decisions a request never made before presenting a plan; use the `mattpocock-skills` plugin; keep worktrees inside the project; when to run an agent team; plan around end-to-end slices and parallel work; when and how Codex reviews work; keep client names out of this public repository; close finished agents and panes. |
 | `AGENTS.md` | Global instructions for Codex, linked to `~/.codex/AGENTS.md`. Says how to use the `mattpocock-skills` plugin. |
 | `hooks/plan-mode-unknowns-nudge.sh` | `PreToolUse` hook on `ExitPlanMode`. Reminds the agent of the discovery pass as it presents a plan. It never blocks. |
 | `hooks/session-log-start.sh` | `SessionStart` hook. Tells the session where the log is and how many auto-drafted entries are waiting for review. |
 | `hooks/session-log-end.sh`, `hooks/session-log-summarize.py` | `SessionEnd` hook. Passes the new part of the transcript, without tool output, to a headless `claude -p` run with no tools. If something worth keeping happened, it appends a dated draft to the log. |
 | `agents/detrope.md` | A subagent that strips the tells of AI writing from prose. A packaged version is [deslopify](https://github.com/axel-pm/deslopify). |
 | `skills/find-your-unknowns` | The discovery pass: six prompt patterns for finding the decisions a plan leaves open. |
-| `skills/deploy` | `/deploy`: build, run the end-to-end tests if the project has them, promote `dev` to `main` and deploy on Vercel. Any failure stops it. |
+| `skills/deploy` | `/deploy`, which only you can start: build, run a security audit (secrets in git and in what ships, dependency advisories, the project's tests, a review of the code being promoted, and the project's own `audit:security` script if it has one), run the end-to-end tests if the project has them, promote `dev` to `main` and deploy on Vercel. A failure or an audit blocker stops it. After the deploy it checks production with `audit:security`. |
 | `skills/video-to-skill` | Watches a tutorial and writes a skill from it. Also packaged as [watch & learn](https://github.com/axel-pm/watch-n-learn). |
 | `skills/video-essence` | Watches a reference video and turns its style into a spec for something else. |
 | `scripts/no-client-names.sh` | This repository is public. The guard fails if a client's name is in its files or history, and blocks a push that would publish one. The names live outside every repository, in `~/.claude/private/client-names.txt`. |

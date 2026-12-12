@@ -8,7 +8,7 @@ Before you call `ExitPlanMode`, use the `find-your-unknowns` skill to surface th
 ## Matt Pocock's skills
 <!-- reviewed 2026-12-12 -->
 
-The [`mattpocock-skills`](https://github.com/mattpocock/skills) plugin is installed at user scope, so its 27 skills work in every project.
+The [`mattpocock-skills`](https://github.com/mattpocock/skills) plugin is installed at user scope, so its skills work in every project.
 
 - **Skills only the user can start:** `ask-matt`, `grill-me`, `grill-with-docs`, `handoff`, `implement`, `implement-spec`, `improve-codebase-architecture`, `retro`, `setup-matt-pocock-skills`, `teach`, `to-questionnaire`, `to-spec`, `to-tickets`, `triage`, `wait-what` and `wayfinder`. Suggest the command when one fits, such as `/mattpocock-skills:grill-with-docs`. `ask-matt` routes to the right flow.
 - **First use in a repo:** `to-spec`, `to-tickets` and `triage` read config from `docs/agents/`. If it's missing, ask the user to run `/mattpocock-skills:setup-matt-pocock-skills`.
