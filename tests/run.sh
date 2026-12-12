@@ -166,6 +166,13 @@ jq -n --arg long "$long" '{name: "case-team", leadSessionId: "lead-3",
   >"$HOME/.claude/teams/case-team/config.json"
 mate_idle Builder case-team
 check "teammates Builder and builder don't share a mark" grep -q "idle: Builder\." <<<"$(lead_stop lead-3 | jq -r .reason)"
+keys_differ_by_more_than_case() {  # true on any file system, not only a case-insensitive one
+  python3 -I -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("cleanup", sys.argv[1])
+hook = importlib.util.module_from_spec(spec); spec.loader.exec_module(hook)
+sys.exit(hook.enc("Builder").casefold() == hook.enc("builder").casefold())' "$REPO/hooks/teammate-cleanup.py"
+}
+check "mark names for Builder and builder differ after case folding" keys_differ_by_more_than_case
 mate_idle "$long" case-team
 check "a teammate with a long accented name is marked idle" grep -qF "$long" <<<"$(lead_stop lead-3 | jq -r .reason)"
 jq -n '{name: "unrecognised-payloads.log", leadSessionId: "lead-4", members: [{name: "team-lead"}, {name: "builder", joinedAt: 0}]}' \
