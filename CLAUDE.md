@@ -40,7 +40,7 @@ Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` i
   - Give each teammate a complete brief: the goal, the files it owns, what's already ruled out, the checks to run and what to report back. Every handback includes the commands it ran and their actual output, so you check evidence rather than a claim.
   - A teammate that edits code works on its own branch, in its own worktree where the worktree section puts it: `.worktrees/<name>`, or the folder the project already uses (see "Git worktrees stay inside the project folder").
   - Before you accept a teammate's work, Codex reviews it where the rule calls for it (see "Codex reviews what merges, and anything high-stakes"). Then merge the branches in a fixed order and run the project's full checks after each merge.
-  - Teammates and subagents never push, merge into main or deploy; `~/.claude/hooks/teammate-guard.py` refuses those in their sessions. You merge after review, and shipping is the user's call.
+  - Teammates and subagents never push, merge into main or deploy, with any tool. In their sessions, `~/.claude/hooks/teammate-guard.py` refuses `git push`, a merge or pull into main, Vercel deploys and `supabase db push`. You merge after review, and shipping is the user's call.
 - **Teammates open in their own panes,** so the user can watch the work. `teammateMode: "auto"` in `~/.claude/settings.json` (see `settings.example.json`) opens each named teammate in a split pane under tmux or cmux, and runs it in-process in any other terminal.
   - Claude Code reads the mode only at startup. A session started before the setting, or relaunched without it (cmux's restore runs `claude --resume` with no `--teammate-mode`), keeps teammates in-process, and a running teammate can't move into a pane.
   - After spawning, check with `cmux tree --workspace "$CMUX_WORKSPACE_ID"`. If no pane opened, tell the user, and suggest restarting the lead once its current teammates have finished (restarting kills in-process teammates).
@@ -68,7 +68,7 @@ A reviewer from another vendor, which hasn't seen how the work was written, read
 - **Skip:**
   - read-only lookups and research handbacks outside the high-stakes list, which change nothing;
   - work whose brief, or the user, forbids sending its content to outside services. Tell the user you skipped the review and why.
-- **The command,** from the worktree that holds the work. `~/.claude/hooks/codex-exec-guard.py` refuses `codex exec review`, and any call without `-m`, the effort, `-s read-only` or `< /dev/null`:
+- **The command,** from the worktree that holds the work. Don't use `codex exec review`, and always pass `-m`, the effort, `-s read-only` and `< /dev/null`. `~/.claude/hooks/codex-exec-guard.py` refuses a direct call that breaks this, but can't see one inside a script:
   `codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s read-only -o <scratchpad>/codex-<name>.md "<prompt>" < /dev/null`
   - The prompt names the range (`git diff <base>...<branch>` or `git show <sha>`). For high-stakes work that isn't a diff, it gives the report and the files it rests on. A long review can run in the background; you're told when it ends.
 - **The model** (December 2026; check Codex's models page when one is retired):

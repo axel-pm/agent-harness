@@ -2,7 +2,7 @@
 # PreToolUse hook, matcher: ExitPlanMode
 # Non-blocking nudge: fires as Claude presents a plan. Injects a reminder to
 # surface unknowns (the find-your-unknowns skill) before the plan is finalized.
-# Always exits 0 (allow) — never blocks. See ~/.claude/CLAUDE.md "## In plan mode".
+# Always exits 0 (allow) — never blocks. Rule: CLAUDE.md, "In plan mode: find the unknowns first".
 
 cat >/dev/null   # consume stdin payload, we don't need it
 
