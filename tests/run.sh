@@ -81,6 +81,16 @@ out=$(SESSION_LOG_FILE="$LOG" SESSION_LOG_STATE="$TMP/state.json" SESSION_LOG_PR
   python3 -I "$REPO/hooks/session-log-summarize.py" "$TMP/payload.json")
 check "summariser stops when its prompt file is missing" grep -q "can't read prompt file" <<<"$out"
 
+# Summariser's model call, through a fake `claude` that records its arguments and finds nothing.
+mkdir -p "$TMP/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/claude-args"\necho NONE\n' "$TMP" >"$TMP/bin/claude"
+chmod +x "$TMP/bin/claude"
+out=$(PATH="$TMP/bin:$PATH" SESSION_LOG_FILE="$LOG" SESSION_LOG_STATE="$TMP/state-call.json" \
+  python3 -I "$REPO/hooks/session-log-summarize.py" "$TMP/payload.json")
+check "summariser calls claude with a full model ID" grep -qx -- "claude-sonnet-5-5" "$TMP/claude-args"
+check "summariser sets medium effort" test "$(grep -A1 -x -- --effort "$TMP/claude-args" | tail -1)" = medium
+check "summariser adds nothing when claude says NONE" grep -q "nothing worth keeping" <<<"$out"
+
 # Teammate cleanup: marks idle teammates, clears the mark when the lead sends new work, and
 # blocks the lead's Stop once per idle teammate it hasn't named yet.
 mkdir -p "$HOME/.claude/teams/demo-team"
