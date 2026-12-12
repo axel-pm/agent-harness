@@ -217,6 +217,12 @@ check "codex guard allows a comment after the form" allowed "$(codex_form) # don
 check "codex guard sees past a quoted <<" refused "codex exec review" \
   "$(printf '%s\n%s' "printf '%s\\n' '<<END'" "codex exec review --base main")"
 check "codex guard sees into a quoted \$(...)" refused "< /dev/null" "out=\"\$($(codex_form "< /dev/null"))\""
+split_cmds() {  # split_cmds <command>: each simple command the guards' splitter finds, one per line
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from shellwords import simple_commands
+for words, _ in simple_commands(sys.argv[2]): print(" ".join(words))' "$REPO/hooks" "$1"
+}
+check "shell splitter keeps the line after an arithmetic <<" \
+  grep -qx "printf done" <<<"$(split_cmds $'printf \'%d\\n\' $((1 << 2))\nprintf done')"
 guard_bad_payload() { echo "not json" | "$REPO/hooks/codex-exec-guard.py"; }
 check "codex guard allows a payload it can't read" quiet guard_bad_payload
 
@@ -240,9 +246,13 @@ tguard() {  # tguard <who: lead|agent|subagent|env|worktree> <cwd> <command> [ev
     if [ "$who" = env ]; then CLAUDE_CODE_USER_DELEGATED_SESSION=1 "$REPO/hooks/teammate-guard.py"
     else env -u CLAUDE_CODE_USER_DELEGATED_SESSION "$REPO/hooks/teammate-guard.py"; fi 2>"$TMP/tguard.err"
 }
-tg_refused() { tguard "$@"; test $? -eq 2 && test "$(wc -l <"$TMP/tguard.err")" -eq 1; }
+tg_refused() {  # exit 2 and one line, giving the guard's own reason, not the fallback for a parse failure
+  tguard "$@"; test $? -eq 2 && test "$(wc -l <"$TMP/tguard.err")" -eq 1 && ! grep -q "can't check" "$TMP/tguard.err"
+}
+tg_refuses_with() { local want=$1; shift; tg_refused "$@" && grep -qF -- "$want" "$TMP/tguard.err"; }
 tg_allowed() { tguard "$@" && test ! -s "$TMP/tguard.err"; }
 F="$TMP/on-feature" M="$TMP/on-main"
+arith_push=$'printf \'%d\\n\' $((1 << 2))\ngit push'  # "<<" in arithmetic is a shift, not a here-document
 refused_forms=(
   "$F|git push"
   "$F|git -C $TMP/elsewhere push origin feature"
@@ -264,6 +274,9 @@ refused_forms=(
   "$M|$(printf '%s\n%s' "printf '%s\\n' '<<END'" "git merge HEAD")"
   "$F|out=\"\$(git push origin feature 2>&1)\""
   "$F|$(printf "cat <<EOF\n\$(git push)\nEOF")"
+  "$F|$arith_push"
+  "$M|git checkout feature README.md && git merge HEAD"
+  "$M|git checkout -- --detach && git merge HEAD"
 )
 for form in "${refused_forms[@]}"; do
   shown=${form#*|}; shown=${shown//$TMP/\$TMP}; shown=${shown//$'\n'/\\n}
@@ -272,7 +285,8 @@ for form in "${refused_forms[@]}"; do
 done
 for form in "$F|git status && git log --oneline -3" "$F|git commit -m 'push and merge later'" "$F|git merge main" \
   "$M|git checkout feature && git merge main" "$F|vercel env pull .env.local" "$F|supabase db diff" \
-  "$M|git checkout --detach main && git merge feature" "$F|echo ';' git push --help" \
+  "$M|git checkout --detach main && git merge feature" "$M|git checkout -d main && git merge feature" \
+  "$F|echo ';' git push --help" \
   "$F|$(printf "cat <<'EOF'\n\$(git push)\nEOF")"; do
   shown=${form#*|}; shown=${shown//$'\n'/\\n}
   check "teammate guard allows: $shown" tg_allowed agent "${form%%|*}" "${form#*|}"
@@ -290,6 +304,14 @@ check "teammate guard refuses a push after cd into a worktree" tg_refused lead "
 check "teammate guard names the worktree it refused in" grep -qF "$TMP/repo/.worktrees/x" "$TMP/tguard.err"
 check "teammate guard refuses a push with -C into a worktree" tg_refused lead "$TMP/repo" "git -C .worktrees/x push"
 check "teammate guard refuses a deploy with --cwd into a worktree" tg_refused lead "$TMP/repo" "vercel --cwd .worktrees/x --prod"
+check "teammate guard names the push in a here-document body" \
+  tg_refuses_with "refused git push:" agent "$F" "$(printf "cat <<EOF\n\$(git push)\nEOF")"
+check "teammate guard names the push after an arithmetic <<" tg_refuses_with "refused git push:" agent "$F" "$arith_push"
+# A session counts as a teammate's by its .worktrees/ folder alone too, for every rule.
+check "teammate guard refuses a worktree session's merge after checkout -" \
+  tg_refuses_with "can't read" worktree "$TMP/repo/.worktrees/x" "git checkout - && git merge feature"
+check "teammate guard refuses a worktree session's merge with --git-dir" \
+  tg_refuses_with "--git-dir" worktree "$TMP/repo/.worktrees/x" "git --git-dir=$M/.git merge HEAD"
 check "teammate guard says why it refuses --git-dir" tg_refused agent "$F" "git --git-dir=$M/.git merge HEAD"
 check "teammate guard names --git-dir in its reason" grep -qF -- "--git-dir" "$TMP/tguard.err"
 check "teammate guard refuses in a skill's command" tg_refused agent "$F" "git push" PreSkillShellCommand
@@ -360,7 +382,8 @@ for event in PreToolUse PreSkillShellCommand; do
     check "settings $event run $script${cond:+ if $cond}, blocking on failure" quiet jq -e \
       --arg ev "$event" --arg c "\"\$HOME/.claude/hooks/$script\"" --arg cond "$cond" \
       "[.hooks[\$ev][]? | select(.matcher == \"Bash\") | .hooks[]
-        | select(.command == \$c and (.if // \"\") == \$cond and .onFailure == \"block\")] | length == 1" "$SETTINGS"
+        | select(.type == \"command\" and .command == \$c and (.if // \"\") == \$cond and .onFailure == \"block\")]
+        | length == 1" "$SETTINGS"
   done
 done
 for rule in 'Bash(vercel deploy --prod:*)' 'Bash(vercel --prod:*)' 'Bash(git push origin main:*)' \

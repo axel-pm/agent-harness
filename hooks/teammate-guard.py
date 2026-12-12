@@ -105,10 +105,10 @@ def positionals(args, takes_value):
 def switched_to(sub, args, where):
     """Where `git checkout` or `git switch` leaves HEAD: a branch name, DETACHED, UNKNOWN when
     the text can't say, or None when it stays where it was (a checkout of files)."""
-    if "--detach" in args or (sub == "switch" and "-d" in args):
-        return DETACHED
     if sub == "checkout" and "--" in args:
-        return None  # restores files, stays on the branch
+        return None  # restores files, stays on the branch; "-- --detach" names a file
+    if "--detach" in args or "-d" in args:
+        return DETACHED
     creates = {"checkout": ("-b", "-B", "--orphan"),
                "switch": ("-c", "-C", "--create", "--force-create", "--orphan")}[sub]
     for i, a in enumerate(args):
@@ -117,8 +117,8 @@ def switched_to(sub, args, where):
         if a in ("-t", "--track") and i + 1 < len(args) and not args[i + 1].startswith("-"):
             return args[i + 1].split("/", 1)[-1]
     pos = positionals(args, {"--conflict", "--pathspec-from-file"})
-    if not pos:
-        return None
+    if not pos or (sub == "checkout" and len(pos) > 1):
+        return None  # `git checkout <branch> <path>...` restores files from it, and stays put
     if pos[0] == "-":
         return UNKNOWN
     # A branch if one exists by that name, or git can make one from a remote branch of that
@@ -145,6 +145,11 @@ def unwrap(words, i):
         name = os.path.basename(args[j])
         prog, args = (name.rsplit("@", 1)[0] if "@" in name[1:] else name), args[j + 1:]
     return prog, args
+
+
+def teammate_reason(why, where):
+    """Why a command counts as a teammate's: the session's own signal, or the folder it runs in."""
+    return why or (f"it runs inside a .worktrees/ folder: {where}" if in_worktree(where) else "")
 
 
 def check(cmd, cwd, why):
@@ -180,14 +185,15 @@ def check(cmd, cwd, why):
                 if b is not None:
                     branches[where] = b
             if sub in ("merge", "pull"):
-                if other_repo and why:  # can't tell which repository's branch it changes: fail closed
+                who = teammate_reason(why, where)
+                if other_repo and who:  # can't tell which repository's branch it changes: fail closed
                     found = f"git {sub} with --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE, " \
                             "which this hook can't trace to a branch"
                 else:
                     b = branches[where] if where in branches else current_branch(where)
                     if b in MAIN_BRANCHES:
                         found = f"git {sub} on {b}"
-                    elif b is UNKNOWN and why:  # after `git checkout -`: it may be main
+                    elif b is UNKNOWN and who:  # after `git checkout -`: it may be main
                         found = f"git {sub} after a branch switch this hook can't read"
         elif prog == "vercel":
             if not any(a in ("-h", "--help", "-v", "--version") for a in args):
@@ -202,7 +208,7 @@ def check(cmd, cwd, why):
                 folder = option_value(args, "--workdir")
                 where = resolve(where, folder) if folder else where
         if found:
-            reason = why or (f"it runs inside a .worktrees/ folder: {where}" if in_worktree(where) else "")
+            reason = teammate_reason(why, where)
             if reason:
                 return found, reason
     return None

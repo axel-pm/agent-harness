@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Refuse a `codex exec` call that skips a part of the review form in CLAUDE.md
-("Codex reviews every teammate's work"):
+("Codex reviews what merges, and anything high-stakes"):
 
   codex exec -m <model> -c 'model_reasoning_effort="<effort>"' -s read-only ... "<prompt>" < /dev/null
 
@@ -125,8 +125,8 @@ def main():
     except Exception as e:  # a bug here: fail closed for codex exec calls only
         found = [f"the guard itself failed ({type(e).__name__})"] if MENTIONS_CODEX_EXEC.search(cmd) else []
     if found:
-        print(f"codex-exec-guard: refused: {found[0]} (rule: CLAUDE.md, \"Codex reviews every teammate's work\")",
-              file=sys.stderr)
+        print(f"codex-exec-guard: refused: {found[0]} "
+              "(rule: CLAUDE.md, \"Codex reviews what merges, and anything high-stakes\")", file=sys.stderr)
         sys.exit(2)
     sys.exit(0)
 

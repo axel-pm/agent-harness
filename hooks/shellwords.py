@@ -27,20 +27,9 @@ def _operator_at(cmd, i):
     return next((op for op in OPERATORS if cmd.startswith(op, i)), None)
 
 
-def _substitution_end(cmd, i):
-    """cmd[i:] starts with "$(" or a backquote: the index just past its end."""
-    n = len(cmd)
-    if cmd[i] == "`":
-        k = i + 1
-        while k < n:
-            if cmd[k] == "\\":
-                k += 2
-            elif cmd[k] == "`":
-                return k + 1
-            else:
-                k += 1
-        raise ValueError("No closing backquote")
-    depth, k = 1, i + 2
+def _paren_end(cmd, i):
+    """cmd[i] is "(": the index just past its matching ")"."""
+    depth, k, n = 1, i + 1, len(cmd)
     while k < n:
         c = cmd[k]
         if c == "\\":
@@ -64,10 +53,28 @@ def _substitution_end(cmd, i):
     raise ValueError("No closing parenthesis")
 
 
+def _substitution_end(cmd, i):
+    """cmd[i:] starts with "$(" or a backquote: the index just past its end."""
+    n = len(cmd)
+    if cmd[i] == "`":
+        k = i + 1
+        while k < n:
+            if cmd[k] == "\\":
+                k += 2
+            elif cmd[k] == "`":
+                return k + 1
+            else:
+                k += 1
+        raise ValueError("No closing backquote")
+    return _paren_end(cmd, i + 1)
+
+
 def _substitution(cmd, i, subs):
-    """Record the command inside the substitution at i, and return the index past it."""
+    """Record the command inside the substitution at i, and return the index past it.
+    $((...)) is arithmetic, not a command, so nothing is recorded for it."""
     end = _substitution_end(cmd, i)
-    subs.append(cmd[i + 1:end - 1] if cmd[i] == "`" else cmd[i + 2:end - 1])
+    if not cmd.startswith("$((", i):
+        subs.append(cmd[i + 1:end - 1] if cmd[i] == "`" else cmd[i + 2:end - 1])
     return end
 
 
@@ -156,6 +163,7 @@ def tokenize(cmd):
     """(kind, text, start, end) tokens. kind is "word", "op", or "sub": a command inside a
     substitution in quoted text or a here-document. Raises ValueError on an open quote."""
     tokens, heredocs, want_delimiter, i = [], [], None, 0
+    arithmetic_until = 0  # inside $((...)) or ((...)), "<<" is a shift, not a here-document
     while i < len(cmd):
         c = cmd[i]
         if c in " \t\r":
@@ -167,9 +175,14 @@ def tokenize(cmd):
             i = len(cmd) if j < 0 else j
         elif _operator_at(cmd, i):
             op = _operator_at(cmd, i)
+            if cmd.startswith("((", i) and i >= arithmetic_until:
+                try:
+                    arithmetic_until = _paren_end(cmd, i)
+                except ValueError:
+                    pass
+            want_delimiter = op if op in ("<<", "<<-") and i >= arithmetic_until else None
             tokens.append(("op", op, i, i + len(op)))
             i += len(op)
-            want_delimiter = op if op in ("<<", "<<-") else None
             if op == "\n" and heredocs:
                 i, subs = _skip_heredoc_bodies(cmd, i, heredocs)
                 tokens.extend(("sub", s, i, i) for s in subs)
