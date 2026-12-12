@@ -150,7 +150,9 @@ def main() -> None:
     env.pop("CLAUDECODE", None)  # a hook runs inside a Claude Code process; the child is a separate session
     try:
         result = subprocess.run(
-            ["claude", "-p", "--model", "sonnet", "--tools", "", "--strict-mcp-config",
+            # A full model ID and an explicit effort: the `sonnet` alias and the default effort
+            # both follow the user's settings, which may remap them to a larger, slower model.
+            ["claude", "-p", "--model", "claude-sonnet-5-5", "--effort", "medium", "--tools", "", "--strict-mcp-config",
              "--no-session-persistence", "--output-format", "text", prompt],
             input=condensed, capture_output=True, text=True, env=env,
             cwd=tempfile.gettempdir(), timeout=900,

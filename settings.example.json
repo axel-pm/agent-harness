@@ -1,4 +1,7 @@
 {
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
   "permissions": {
     "defaultMode": "auto"
   },
@@ -12,7 +15,10 @@
     "soft_deny": [
       "$defaults",
       "Bash(supabase db push:*)",
-      "Bash(vercel deploy --prod:*)"
+      "Bash(vercel deploy --prod:*)",
+      "Bash(vercel --prod:*)",
+      "Bash(git push origin main:*)",
+      "Bash(git push origin HEAD:main:*)"
     ]
   },
   "hooks": {
@@ -22,9 +28,47 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/plan-mode-unknowns-nudge.sh",
+            "command": "\"$HOME/.claude/hooks/plan-mode-unknowns-nudge.sh\"",
             "timeout": 10,
             "statusMessage": "Checking for unsurfaced unknowns..."
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(codex *)",
+            "command": "\"$HOME/.claude/hooks/codex-exec-guard.py\"",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "\"$HOME/.claude/hooks/teammate-guard.py\"",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(codex *)",
+            "command": "\"$HOME/.claude/hooks/codex-exec-guard.py\"",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "\"$HOME/.claude/hooks/teammate-guard.py\"",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       }
@@ -34,7 +78,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/session-log-start.sh",
+            "command": "\"$HOME/.claude/hooks/session-log-start.sh\"",
             "timeout": 10
           }
         ]
@@ -45,7 +89,41 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/session-log-end.sh",
+            "command": "\"$HOME/.claude/hooks/session-log-end.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.claude/hooks/teammate-cleanup.py\" sent",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "TeammateIdle": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.claude/hooks/teammate-cleanup.py\" idle",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.claude/hooks/teammate-cleanup.py\" stop",
             "timeout": 10
           }
         ]
