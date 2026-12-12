@@ -1,10 +1,12 @@
 ## In plan mode: find the unknowns first
+<!-- reviewed 2026-12-12 -->
 
 Before you call `ExitPlanMode`, use the `find-your-unknowns` skill to surface the decisions the request never specified, the gaps between what was asked and what the codebase needs, and fold their answers into the plan. Include its implementation-notes logging instruction, so deviations during the build surface too. Skip this when the task is small and fully specified.
 
 <!-- Maintainer note: a non-blocking PreToolUse hook on ExitPlanMode (~/.claude/hooks/plan-mode-unknowns-nudge.sh) injects the full reminder, with the pattern list, as the plan is presented. It never blocks. -->
 
 ## Matt Pocock's skills
+<!-- reviewed 2026-12-12 -->
 
 The [`mattpocock-skills`](https://github.com/mattpocock/skills) plugin is installed at user scope, so its 27 skills work in every project.
 
@@ -14,6 +16,7 @@ The [`mattpocock-skills`](https://github.com/mattpocock/skills) plugin is instal
 - **Plan mode:** discovery stays with `find-your-unknowns`, above.
 
 ## Git worktrees stay inside the project folder
+<!-- reviewed 2026-12-12 -->
 
 Every worktree you create goes inside the project's own folder. Never put one next to the repo (`../<repo>-<name>`), in `/tmp`, in a session scratchpad, or anywhere else on disk. Scattered checkouts are hard to find, and the ones in `/tmp` leave stale entries in `git worktree list` once the OS clears them.
 
@@ -26,6 +29,7 @@ Every worktree you create goes inside the project's own folder. Never put one ne
 This rule covers worktrees made with `git worktree add`. Worktrees that Claude Code makes for itself (`EnterWorktree`, agent `isolation: "worktree"`) stay wherever the harness puts them.
 
 ## Use agent teams where they fit
+<!-- reviewed 2026-12-12 -->
 
 Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in `~/.claude/settings.json`). Each teammate is a full session: it loads the always-on context again, and needs its own brief, review and merge. A team only pays for that when the parallel work is large, so the Agent tool's own advice holds here too: when in doubt, don't spawn.
 
@@ -43,6 +47,7 @@ Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` i
 - **Say so:** tell the user in one line which teammates you started and what each one owns.
 
 ## Plan phases around end-to-end slices and parallel work
+<!-- reviewed 2026-12-12 -->
 
 When a plan or backlog spans several phases, order it around what can work end to end and what agent teams can build at the same time. Don't just queue tasks by phase number.
 
@@ -52,6 +57,7 @@ When a plan or backlog spans several phases, order it around what can work end t
 - **Show it in the plan:** for each phase, the slice it delivers, the tracks beside it, which teammate owns each track, and what blocks what.
 
 ## Codex reviews what merges, and anything high-stakes
+<!-- reviewed 2026-12-12 -->
 
 A reviewer from another vendor, which hasn't seen how the work was written, reads it without the writer's assumptions. Each review costs a call and a round of triage, so spend it where a miss costs most.
 
@@ -82,10 +88,12 @@ A reviewer from another vendor, which hasn't seen how the work was written, read
 - **Say so:** in one line, tell the user that Codex reviewed the work, how many findings it raised and what you did with each.
 
 ## The harness is public
+<!-- reviewed 2026-12-12 -->
 
 This file, its hooks and its skills live in a public repository on GitHub. Never write a client's name, a client's repository or anyone's private details in them: use an invented or generic example. Before every push, `scripts/no-client-names.sh` (the repository's pre-push hook, and a check in `tests/run.sh`) looks for the names listed in `~/.claude/private/client-names.txt`, which stays outside every repository. Add each new client's names there.
 
 ## Close finished agents and panes
+<!-- reviewed 2026-12-12 -->
 
 When a teammate or subagent has delivered and nothing more is needed from it, shut it down before you end the turn, without waiting to be asked, so finished sessions and panes don't pile up.
 

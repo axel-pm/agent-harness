@@ -54,6 +54,10 @@ The session-log hooks do nothing until you configure them. Copy `hooks/session-l
 
 Nothing here measures whether the discovery pass changes plans, or whether the log saves repeated corrections.
 
+## Adding and pruning rules
+
+Rules are cheap to add and rarely removed, and every line in `CLAUDE.md` costs context in every session and every teammate. So a new rule cites at least two incidents in its commit message, and says when it applies and why. Once a month, run `/doctor prompt-audit` and prune what no longer earns its place. Each section of `CLAUDE.md` carries a review date in an HTML comment, which Claude Code strips before loading; update it when you review the section.
+
 ## License
 
 MIT
