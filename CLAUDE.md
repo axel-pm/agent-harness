@@ -42,16 +42,16 @@ This rule covers worktrees made with `git worktree add`. Worktrees that Claude C
 
 ## Use agent teams where they fit
 
-Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in `~/.claude/settings.json`). When a task splits into work that can run in parallel, run it as a team without being asked: you lead, and each workstream goes to a named teammate.
+Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in `~/.claude/settings.json`). Each teammate is a full session: it loads the always-on context again, and needs its own brief, review and merge. A team only pays for that when the parallel work is large, so the Agent tool's own advice holds here too: when in doubt, don't spawn.
 
-- **Use a team when** the task has two or more workstreams that don't depend on each other, such as builders that each own a separate set of files, a review that should not be anchored on your own reading, or research across separate sources. Use one too when the user asks for parallel agents or a team.
-- **Don't use one when** the work is a handful of tool calls, one sequential change, or a lookup you can do yourself. A team costs tokens, and every handoff can drop detail.
+- **Start a team without being asked** only when the task has two or more substantial workstreams that don't depend on each other and each own separate files. For example: builders on separate sets of files, a review that shouldn't be anchored on your own reading, or research across separate sources. Also start one when the user asks for a team or parallel agents.
+- **Otherwise one agent does the work,** with unnamed subagents for side lookups. While teams are on, a subagent you name launches as a teammate.
 - **How:**
   - Spawn every teammate in one message, one `Agent` call each, each with its own short `name` that says its role.
-  - Give each teammate a complete brief: the goal, the files it owns, what's already ruled out, the checks to run and what to report back.
+  - Give each teammate a complete brief: the goal, the files it owns, what's already ruled out, the checks to run and what to report back. Every handback includes the commands it ran and their actual output, so you check evidence rather than a claim.
   - A teammate that edits code works in its own `<repo>/.worktrees/<name>` on its own branch (see "Git worktrees stay inside the project folder").
   - Before you accept a teammate's work, Codex reviews it where the rule calls for it (see "Codex reviews what merges, and anything high-stakes"). Then merge the branches in a fixed order and run the project's full checks after each merge.
-  - Teammates never push, merge to the main branch or deploy.
+  - Teammates never push, merge to the main branch or deploy: you merge after review, and shipping is the user's call.
 - **Teammates open in their own panes,** so the user can watch the work. `teammateMode: "auto"` in `~/.claude/settings.json` (see `settings.example.json`) opens each named teammate in a split pane under tmux or cmux, and runs it in-process in any other terminal.
   - Claude Code reads the mode only at startup. A session started before the setting, or relaunched without it (cmux's restore runs `claude --resume` with no `--teammate-mode`), keeps teammates in-process, and a running teammate can't move into a pane.
   - After spawning, check with `cmux tree --workspace "$CMUX_WORKSPACE_ID"`. If no pane opened, tell the user, and suggest restarting the lead once its current teammates have finished (restarting kills in-process teammates).
@@ -62,7 +62,7 @@ Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` i
 When a plan or backlog spans several phases, order it around what can work end to end and what agent teams can build at the same time. Don't just queue tasks by phase number.
 
 - **Build an end-to-end slice first.** If a thin version of a target experience can work from start to finish, prioritise it: the data, the server side, what a person sees, and the check that proves it works. Widen each layer afterwards. One slice a person can use beats several finished layers nobody can. For example, if replies from a new channel should show up in a dashboard, first make one reply travel the whole way (fetch, store, show, test), then handle the edge cases.
-- **Find the parallel tracks.** For each phase, list the work that doesn't depend on it: fixes, setup, content, and groundwork for a later phase. Where two or more pieces own separate files and don't wait on each other, plan them as teammates working at once (see "Use agent teams where they fit").
+- **Find the parallel tracks.** For each phase, list the work that doesn't depend on it: fixes, setup, content, and groundwork for a later phase. Where two or more substantial pieces own separate files and don't wait on each other, plan them as teammates working at once (see "Use agent teams where they fit").
 - **Order by dependency, not by phase number.** Work from a later phase that nothing blocks can start now. Work in the current phase that waits on a decision, or on a step only the user can take, moves aside with its blocker named.
 - **Show it in the plan:** for each phase, the slice it delivers, the tracks beside it, which teammate owns each track, and what blocks what.
 
