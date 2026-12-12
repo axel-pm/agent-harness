@@ -93,3 +93,14 @@ Every time a teammate or subagent hands back work as done, have Codex review it 
 ## The harness is public
 
 This file, its hooks and its skills live in a public repository on GitHub. Never write a client's name, a client's repository or anyone's private details in them: use an invented or generic example. Before every push, `scripts/no-client-names.sh` (the repository's pre-push hook, and a check in `tests/run.sh`) looks for the names listed in `~/.claude/private/client-names.txt`, which stays outside every repository. Add each new client's names there.
+
+## Close finished agents and panes
+
+When a teammate or subagent has delivered its work and nothing more is needed from it, shut it down before you end the turn. Don't wait for the user to ask.
+
+- **Teammates** (named agents, each in its own cmux pane): send each finished one `SendMessage` with `{"type": "shutdown_request", "reason": "..."}`. Then run `ListAgents` to confirm it's gone.
+- **Panes:** cmux closes a teammate's pane when the teammate exits. Check with `cmux tree --workspace "$CMUX_WORKSPACE_ID"` (the binary is `$CMUX_BUNDLED_CLI_PATH`). Close only panes a finished teammate left behind, with `cmux close-surface --surface <ref>`. Never close the user's own panes, other workspaces, or sessions you didn't start.
+- **Leave running:** an agent that is still working, is waiting on its own sub-agents, or that you'll message again in this task.
+- **Report it:** say in one line which agents you closed.
+
+> A user-scope hook (`~/.claude/hooks/teammate-cleanup.py`, on TeammateIdle, Stop, and PostToolUse for SendMessage) backs this up. It marks a teammate idle when it goes idle and clears the mark when you send it new work. When you end a turn as team lead while marked teammates are still alive, it blocks once and names them. It never blocks twice in a row and never fires in sessions that don't lead a team.
