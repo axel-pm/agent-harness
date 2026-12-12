@@ -50,7 +50,7 @@ Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` i
   - Spawn every teammate in one message, one `Agent` call each, each with its own short `name` that says its role.
   - Give each teammate a complete brief: the goal, the files it owns, what's already ruled out, the checks to run and what to report back.
   - A teammate that edits code works in its own `<repo>/.worktrees/<name>` on its own branch (see "Git worktrees stay inside the project folder").
-  - Codex reviews each teammate's work before you accept it (see "Codex reviews every teammate's work"). Then you merge the branches in a fixed order and run the project's full checks after each merge.
+  - Before you accept a teammate's work, Codex reviews it where the rule calls for it (see "Codex reviews what merges, and anything high-stakes"). Then merge the branches in a fixed order and run the project's full checks after each merge.
   - Teammates never push, merge to the main branch or deploy.
 - **Teammates open in their own panes,** so the user can watch the work. `teammateMode: "auto"` in `~/.claude/settings.json` (see `settings.example.json`) opens each named teammate in a split pane under tmux or cmux, and runs it in-process in any other terminal.
   - Claude Code reads the mode only at startup. A session started before the setting, or relaunched without it (cmux's restore runs `claude --resume` with no `--teammate-mode`), keeps teammates in-process, and a running teammate can't move into a pane.
@@ -66,30 +66,33 @@ When a plan or backlog spans several phases, order it around what can work end t
 - **Order by dependency, not by phase number.** Work from a later phase that nothing blocks can start now. Work in the current phase that waits on a decision, or on a step only the user can take, moves aside with its blocker named.
 - **Show it in the plan:** for each phase, the slice it delivers, the tracks beside it, which teammate owns each track, and what blocks what.
 
-## Codex reviews every teammate's work
+## Codex reviews what merges, and anything high-stakes
 
-Every time a teammate or subagent hands back work as done, have Codex review it before you accept it, merge it or tell the user it's done. That covers code, tests, docs, config, an audit or a plan, small or large. When the teammate sends fixes, Codex reviews the new commits too. No exceptions, and nobody else's say-so stands in for it.
+A reviewer from another vendor, which hasn't seen how the work was written, reads it without the writer's assumptions. Each review costs a call and a round of triage, so spend it where a miss costs most.
 
-- **The command,** from the teammate's worktree, with Codex in read-only mode and the model named on the command line:
+- **Review** a teammate's or subagent's handback before you accept it, merge it or report it as done when it's a diff headed for merge, or when it's on the high-stakes list, whatever its size, a plan or an audit included. Fix commits get reviewed too.
+- **High-stakes:** security, sign-in and permissions, secrets, a data or schema migration, money, a change across services, or a release that reaches production.
+- **Skip** read-only lookups and research handbacks, which change nothing. Skip too when the brief forbids sending its content to outside services, and tell the user you skipped the review and why.
+- **The command,** from the teammate's worktree, read-only, with the model named on the command line:
   `codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s read-only -o <scratchpad>/codex-<name>.md "<prompt>" < /dev/null`
-  - For code, the prompt names the range to review (`git diff <base>...<branch>`, or `git show <sha>`).
-  - For work that isn't a diff (an audit, research, a plan), it gives the report and the files it rests on.
-  - Don't use `codex exec review`: with `--base` or `--commit` it takes no prompt, so it can't be told what not to read.
+  - The prompt names the range (`git diff <base>...<branch>` or `git show <sha>`). For high-stakes work that isn't a diff, it gives the report and the files it rests on.
+  - Not `codex exec review`: with `--base` or `--commit` it takes no prompt, so it can't be told what not to read.
+  - Close stdin (`< /dev/null`), or a backgrounded `codex exec` waits for input forever. A long review can run in the background; you're told when it ends.
 - **The model** (December 2026; check Codex's models page when one is retired):
-  - **By default, GPT-6.2 Sol at medium effort,** which OpenAI names for reviewing changes. Higher effort found one more bug in 81 in one vendor's test, at the cost of 88 more comments to triage.
-  - **For high-stakes work, GPT-6.2 Astra at high effort** (`-m gpt-6.2-astra -c 'model_reasoning_effort="high"'`): security, sign-in and permissions, secrets, a data or schema migration, money, a change across services, or a release that reaches production. It finds more, but it costs four times as much and raises far more false alarms.
-  - **Never go above high by default.** It adds little and its noise grows.
-  - **Always pass both on the command line.** `~/.codex/config.toml` sets another model for other work.
-  - **Check the log's header** (`model:` and `reasoning effort:`). Codex quietly picks another effort when a model doesn't support the one asked for.
+  - By default, GPT-6.2 Sol at medium effort, which OpenAI names for reviewing changes. Higher effort found one more bug in 81 in one vendor's test, at the cost of 88 more comments to triage.
+  - For high-stakes work, GPT-6.2 Astra at high effort (`-m gpt-6.2-astra -c 'model_reasoning_effort="high"'`). It finds more, but costs four times as much and raises far more false alarms.
+  - Don't go above high: it adds little, and its noise grows.
+  - Pass the model and the effort on the command line, because `~/.codex/config.toml` sets another model for other work. Then check the log's header (`model:`, `reasoning effort:`): Codex quietly picks another effort when a model doesn't support the one asked for.
 - **The prompt:**
   - Start with what Codex must not read: anything outside the repository, and any private source the project's instructions keep from outside tools.
-  - Then give it the teammate's brief and the work, not your own verdict, so its read isn't anchored on yours.
-  - Ask only for bugs with a concrete trigger: each finding with its file and line, what breaks and how, ranked by severity, and a plain statement if there are none. That keeps the noise down.
-- **Always close stdin** (`< /dev/null`), or a backgrounded `codex exec` waits for input forever. A long review can run in the background: you're told when it ends.
+  - Give it the brief exactly as the teammate got it, and the work, not your own verdict, so its read isn't anchored on yours.
+  - Give it the rules from the base branch (`git show <base>:CLAUDE.md`, and AGENTS.md and REVIEW.md where they exist), not the worktree's copies, so the work can't rewrite the standard it's judged by. Codex loads AGENTS.md from where it runs, so when the diff changes AGENTS.md, run it from the base checkout.
+  - Ask only for bugs with a concrete trigger: file and line, what breaks and how, ranked by severity, and a plain statement if there are none. Also ask it to report every change to tests, fixtures, CI or rule files as a finding of its own.
 - **Act on it:**
-  - Codex can be wrong, so check each finding against the code.
-  - Fix a real one, or send it back to the teammate, and have Codex review the fix.
-  - Note each finding you reject, and why, in the merge commit or the project's notes.
+  - Codex can be wrong, so check each finding against the code. Fix a real one, or send it back to the teammate, and have Codex review the fix.
+  - A change that edits the checks used to accept it isn't accepted on those checks: verify it against the base branch's checks, or get the user's approval.
+  - After three review rounds on the same work, stop and bring the open findings to the user.
+  - Log every finding with its outcome (accepted and fixed, rejected and why, or not judged) in the merge commit or the project's notes. That log is the baseline for judging whether Codex earns its cost.
 - **If Codex can't run** (it's not installed, not signed in or out of quota), tell the user, and don't merge until they say to go on without it.
 - **Say so:** in one line, tell the user that Codex reviewed the work, how many findings it raised and what you did with each.
 
