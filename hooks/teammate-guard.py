@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Teammates and subagents never push, merge to main or deploy: the hook behind that rule
+in CLAUDE.md ("Use agent teams where they fit"). Only the lead does those, when the user
+asks.
+
+A PreToolUse hook for Bash, and a PreSkillShellCommand hook for commands a skill injects.
+In a teammate or subagent session it refuses, with exit 2 and a one-line reason on stderr:
+  - any `git push`
+  - `git merge` or `git pull` on main or master, including right after
+    `git checkout main` / `git switch main` in the same command
+  - a Vercel deploy: `vercel`, `vercel deploy`, `redeploy`, `promote` or `rollback`
+  - `supabase db push`
+It reads `git -C <dir>` and other git options before the subcommand, follows `cd ... &&`
+chains, and sees through npx, bunx and `pnpm|yarn|npm dlx|exec`.
+
+A session counts as a teammate or subagent when the payload has agent_type or agent_id,
+CLAUDE_CODE_USER_DELEGATED_SESSION is set, or the payload's cwd is inside a .worktrees/
+folder. The lead's session gets none of these, so this hook always exits 0 there.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+MAIN_BRANCHES = {"main", "master"}
+# git options before the subcommand that take the next word as their value.
+GIT_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix",
+             "--attr-source"}
+# vercel options that take the next word as their value (global and deploy options).
+VERCEL_VALUE = {"--cwd", "-A", "--local-config", "-Q", "--global-config", "-S", "--scope", "-t", "--token",
+                "--team", "-T", "-e", "--env", "-b", "--build-env", "-m", "--meta", "--target", "--regions",
+                "--archive"}
+VERCEL_DEPLOYS = {"deploy", "redeploy", "promote", "rollback"}
+SUPABASE_VALUE = {"--workdir", "--profile", "-o", "--output", "--dns-resolver", "--network-id"}
+RISKY = re.compile(r"\bgit\b.*\b(push|merge|pull)\b|\bvercel\b|\bsupabase\b.*\bdb\b.*\bpush\b", re.S)
+UNKNOWN = object()  # a branch this command switched to that can't be read from the text
+
+
+def delegated(p, env):
+    """Why this session is a teammate or subagent, or "" for the lead."""
+    if p.get("agent_type") or p.get("agent_id"):
+        return "agent_type or agent_id in the hook payload"
+    if env.get("CLAUDE_CODE_USER_DELEGATED_SESSION"):
+        return "CLAUDE_CODE_USER_DELEGATED_SESSION is set"
+    if "/.worktrees/" in str(p.get("cwd") or "") + "/":
+        return "working inside a .worktrees/ folder"
+    return ""
+
+
+def resolve(base, path):
+    path = os.path.expanduser(path)
+    if os.path.isabs(path):
+        return os.path.normpath(path)
+    return os.path.normpath(os.path.join(base, path)) if base else None
+
+
+def current_branch(gdir):
+    if not gdir or not os.path.isdir(gdir):
+        return None
+    try:
+        r = subprocess.run(["git", "-C", gdir, "symbolic-ref", "--quiet", "--short", "HEAD"],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() or None
+
+
+def positionals(args, takes_value):
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            return out + args[i + 1:]
+        if a.startswith("-") and a != "-":
+            i += 2 if a in takes_value else 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
+def switched_to(sub, args):
+    """The branch `git checkout`/`git switch` moves to, None if it doesn't switch, UNKNOWN if unclear."""
+    if sub == "checkout" and "--" in args:
+        return None  # restores files, stays on the branch
+    for i, a in enumerate(args):
+        if a in ("-b", "-B", "-c", "-C", "--orphan") and i + 1 < len(args):
+            return args[i + 1]
+        if a in ("-t", "--track") and i + 1 < len(args) and not args[i + 1].startswith("-"):
+            return args[i + 1].split("/", 1)[-1]
+    pos = positionals(args, {"--conflict", "--pathspec-from-file"})
+    if not pos:
+        return None
+    return UNKNOWN if pos[0] == "-" else pos[0]
+
+
+def unwrap(words, i):
+    """The program and its arguments, seeing through npx, bunx and pnpm/yarn/npm dlx|exec."""
+    prog, args = os.path.basename(words[i]), words[i + 1:]
+    if prog in ("pnpm", "yarn", "npm") and args and args[0] in ("dlx", "exec", "x"):
+        prog, args = "npx", args[1:]
+    if prog in ("npx", "bunx"):
+        j = 0
+        while j < len(args) and args[j].startswith("-"):
+            j += 2 if args[j] in ("-p", "--package") else 1
+        if j >= len(args):
+            return prog, []
+        name = os.path.basename(args[j])
+        prog, args = (name.rsplit("@", 1)[0] if "@" in name[1:] else name), args[j + 1:]
+    return prog, args
+
+
+def check(cmd, cwd):
+    from shellwords import command_start, simple_commands  # here, so the lead never depends on it
+
+    branches = {}  # repo folder -> branch this command switched it to
+    for words, _ in simple_commands(cmd):
+        i = command_start(words)
+        if i >= len(words):
+            continue
+        prog, args = unwrap(words, i)
+        if prog in ("cd", "pushd"):
+            target = next((a for a in args if not a.startswith("-")), "~")
+            cwd = resolve(cwd, target) if target != "-" else None
+        elif prog == "git":
+            j, gdir = 0, cwd
+            while j < len(args) and args[j].startswith("-"):
+                if args[j] == "-C" and j + 1 < len(args):
+                    gdir = resolve(gdir, args[j + 1])
+                j += 2 if args[j] in GIT_VALUE else 1
+            sub, rest = (args[j], args[j + 1:]) if j < len(args) else (None, [])
+            if sub == "push":
+                return "git push"
+            if sub in ("checkout", "switch"):
+                b = switched_to(sub, rest)
+                if b is not None:
+                    branches[gdir] = b
+            if sub in ("merge", "pull"):
+                b = branches[gdir] if gdir in branches else current_branch(gdir)
+                if b in MAIN_BRANCHES:
+                    return f"git {sub} on {b}"
+        elif prog == "vercel":
+            if any(a in ("-h", "--help", "-v", "--version") for a in args):
+                continue
+            pos = positionals(args, VERCEL_VALUE)
+            if not pos or pos[0] in VERCEL_DEPLOYS or pos[0].startswith((".", "/", "~")):
+                return "a Vercel deploy"
+        elif prog == "supabase":
+            if positionals(args, SUPABASE_VALUE)[:2] == ["db", "push"]:
+                return "supabase db push"
+    return None
+
+
+def main():
+    try:
+        p = json.load(sys.stdin)
+        cmd = (p.get("tool_input") or {}).get("command")
+    except Exception:
+        sys.exit(0)
+    why = delegated(p, os.environ)
+    if not why or not isinstance(cmd, str):
+        sys.exit(0)
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    try:
+        found = check(cmd, p.get("cwd"))
+    except Exception as e:  # unparseable, or a bug here: refuse only what looks risky
+        found = f"a command this hook can't check ({type(e).__name__})" if RISKY.search(cmd) else None
+    if found:
+        print(f"teammate-guard: refused {found}: teammates and subagents never push, merge to main or "
+              f"deploy; hand the work back to the lead instead ({why}).", file=sys.stderr)
+        sys.exit(2)
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

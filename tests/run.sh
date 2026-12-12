@@ -180,6 +180,58 @@ check "codex guard refuses in a skill's command" refused "< /dev/null" "$(codex_
 guard_bad_payload() { echo "not json" | "$REPO/hooks/codex-exec-guard.py"; }
 check "codex guard allows a payload it can't read" quiet guard_bad_payload
 
+# Teammate guard: in a teammate or subagent session, no push, no merge into main, no deploy.
+# Two repos: one on main, one on a feature branch. The lead's session is never affected.
+for r in on-main on-feature; do
+  git init -q -b main "$TMP/$r" && git -C "$TMP/$r" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+done
+git -C "$TMP/on-feature" checkout -q -b feature
+tguard() {  # tguard <who: lead|agent|subagent|env|worktree> <cwd> <command> [event]: the guard's exit code
+  local who=$1 cwd=$2 cmd=$3 event=${4:-PreToolUse} extra='{}'
+  case $who in
+    agent) extra='{"agent_type":"general-purpose"}' ;;
+    subagent) extra='{"agent_id":"a1b2c3"}' ;;
+  esac
+  jq -n --arg c "$cmd" --arg d "$cwd" --arg e "$event" --argjson x "$extra" \
+    '{session_id: "s", hook_event_name: $e, tool_name: "Bash", tool_input: {command: $c}, cwd: $d} + $x' |
+    if [ "$who" = env ]; then CLAUDE_CODE_USER_DELEGATED_SESSION=1 "$REPO/hooks/teammate-guard.py"
+    else env -u CLAUDE_CODE_USER_DELEGATED_SESSION "$REPO/hooks/teammate-guard.py"; fi 2>"$TMP/tguard.err"
+}
+tg_refused() { tguard "$@"; test $? -eq 2 && test "$(wc -l <"$TMP/tguard.err")" -eq 1; }
+tg_allowed() { tguard "$@" && test ! -s "$TMP/tguard.err"; }
+F="$TMP/on-feature" M="$TMP/on-main"
+refused_forms=(
+  "$F|git push"
+  "$F|git -C $TMP/elsewhere push origin feature"
+  "$F|git -c core.pager=cat --no-pager push -u origin feature"
+  "$TMP|cd $F && git push"
+  "$M|git merge feature"
+  "$M|git pull"
+  "$F|git -C $M merge feature"
+  "$F|git checkout main && git merge feature"
+  "$F|git switch main; git merge feature"
+  "$F|vercel deploy --prod"
+  "$F|vercel --prod"
+  "$F|npx vercel@latest deploy"
+  "$F|supabase db push"
+)
+for form in "${refused_forms[@]}"; do
+  shown=${form#*|}; shown=${shown//$TMP/\$TMP}
+  check "teammate guard refuses: $shown" tg_refused agent "${form%%|*}" "${form#*|}"
+  check "teammate guard leaves the lead alone: $shown" tg_allowed lead "${form%%|*}" "${form#*|}"
+done
+for form in "$F|git status && git log --oneline -3" "$F|git commit -m 'push and merge later'" "$F|git merge main" \
+  "$M|git checkout feature && git merge main" "$F|vercel env pull .env.local" "$F|supabase db diff"; do
+  check "teammate guard allows: ${form#*|}" tg_allowed agent "${form%%|*}" "${form#*|}"
+done
+check "teammate guard spots a subagent by agent_id" tg_refused subagent "$F" "git push"
+check "teammate guard spots a teammate by its environment" tg_refused env "$F" "git push"
+check "teammate guard spots a teammate by its .worktrees/ folder" tg_refused worktree "$TMP/repo/.worktrees/x" "git push"
+check "teammate guard refuses in a skill's command" tg_refused agent "$F" "git push" PreSkillShellCommand
+check "teammate guard says why in its reason" grep -q "never push, merge to main or deploy" "$TMP/tguard.err"
+tguard_bad_payload() { echo "not json" | CLAUDE_CODE_USER_DELEGATED_SESSION=1 "$REPO/hooks/teammate-guard.py"; }
+check "teammate guard allows a payload it can't read" quiet tguard_bad_payload
+
 # Installer: links everything, backs up what was there, and can run twice. Run it from
 # another folder, as a user would.
 CLAUDE_DIR="$TMP/claude"
@@ -196,6 +248,15 @@ done
 check "installer leaves no stray links" test -z "$(find "$CLAUDE_DIR" -name '\**')"
 check "installer backs up what it replaces" grep -qx old "$CLAUDE_DIR"/backups/agent-harness-*/CLAUDE.md
 check "installer is idempotent" test -z "$(cd "$TMP" && CLAUDE_DIR="$CLAUDE_DIR" CODEX_DIR="$CODEX_DIR" "$REPO/install.sh")"
+# The guards import hooks/shellwords.py from their real folder, so they still work through the links.
+linked_guard() {  # linked_guard <script> <command>: exit code of the linked guard in a subagent session
+  jq -n --arg c "$2" '{agent_type: "general-purpose", cwd: "/", tool_input: {command: $c}}' |
+    "$CLAUDE_DIR/hooks/$1" 2>/dev/null
+}
+linked_guard codex-exec-guard.py "codex exec review --base main"; code=$?
+check "linked codex guard finds its helper" test "$code" -eq 2
+linked_guard teammate-guard.py "git push"; code=$?
+check "linked teammate guard finds its helper" test "$code" -eq 2
 
 # Settings and skills.
 check "settings.example.json parses" quiet jq -e '.hooks.SessionEnd' "$REPO/settings.example.json"

@@ -16,8 +16,10 @@ Refusing means exit 2 with a one-line reason on stderr. Everything else exits 0 
 import json
 import os
 import re
-import shlex
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from shellwords import command_start, simple_commands  # noqa: E402  (shared with teammate-guard.py)
 
 FORM = "codex exec -m <model> -c 'model_reasoning_effort=\"medium\"' -s read-only -o <file> \"<prompt>\" < /dev/null"
 
@@ -30,66 +32,12 @@ TAKES_VALUE = {
 }
 # Flags that take the sandbox away even when -s read-only is given.
 SANDBOX_OVERRIDES = {"--dangerously-bypass-approvals-and-sandbox", "--approve-for-me"}
-# Words that can come before the command itself in a simple command.
-WRAPPERS = {"env", "command", "builtin", "exec", "nohup", "time", "sudo", "nice", "timeout",
-            "{", "!", "if", "elif", "then", "else", "while", "until", "do"}
-ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-HEREDOC = re.compile(r"(?<!<)<<-?(?!<)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 MENTIONS_CODEX_EXEC = re.compile(r"(^|[\s;&|(`/])codex\s+(exec|e)(\s|$)")
-
-
-def strip_heredocs(cmd):
-    """Drop here-document bodies, which are data, not commands."""
-    out, lines, i = [], cmd.split("\n"), 0
-    while i < len(lines):
-        out.append(lines[i])
-        delimiters = [m.group(2) for m in HEREDOC.finditer(lines[i])]
-        i += 1
-        for d in delimiters:
-            while i < len(lines) and lines[i].strip() != d:
-                i += 1
-            i += 1
-    return "\n".join(out)
-
-
-def simple_commands(cmd):
-    """Split a shell command into simple commands: (words, redirects) pairs."""
-    lex = shlex.shlex(strip_heredocs(cmd.replace("\\\n", " ")), posix=True,
-                      punctuation_chars="();<>|&`\n")
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    lex.commenters = ""
-    tokens = list(lex)
-    commands, words, redirects, i = [], [], [], 0
-    while i < len(tokens):
-        t = tokens[i]
-        if t and set(t) <= set("();<>|&`\n"):
-            if "<" in t or ">" in t:  # a redirect: its target is the next word
-                if words and words[-1].isdigit():  # the fd number in 2>&1 or 0</dev/null
-                    words.pop()
-                target = tokens[i + 1] if i + 1 < len(tokens) else ""
-                redirects.append((t, target))
-                i += 2
-                continue
-            commands.append((words, redirects))  # ; && || | & ( ) ` or a newline
-            words, redirects = [], []
-        else:
-            words.append(t)
-        i += 1
-    commands.append((words, redirects))
-    return commands
 
 
 def codex_exec_args(words):
     """The words after `codex` when this simple command runs `codex exec`, else None."""
-    i = 0
-    while i < len(words) and (ASSIGNMENT.match(words[i]) or words[i] in WRAPPERS):
-        wrapper = words[i]
-        i += 1
-        while i < len(words) and (words[i].startswith("-") or ASSIGNMENT.match(words[i])):
-            i += 1
-        if wrapper == "timeout" and i < len(words):
-            i += 1  # the duration
+    i = command_start(words)
     if i >= len(words) or os.path.basename(words[i]) != "codex":
         return None
     args = words[i + 1:]

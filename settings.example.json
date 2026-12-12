@@ -49,6 +49,12 @@
             "command": "$HOME/.claude/hooks/codex-exec-guard.py",
             "timeout": 10,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/teammate-guard.py",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       }
@@ -68,6 +74,12 @@
             "type": "command",
             "if": "Bash(codex e *)",
             "command": "$HOME/.claude/hooks/codex-exec-guard.py",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/teammate-guard.py",
             "timeout": 10,
             "onFailure": "block"
           }
