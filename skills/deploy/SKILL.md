@@ -1,13 +1,14 @@
 ---
 name: deploy
-description: Promote dev to main and deploy to production via Vercel, after a security audit that blocks on real problems (adapts to the current repo's setup)
+description: Use when the user types /deploy to promote dev to main and ship to production on Vercel. Runs a security audit first that blocks on real problems, and adapts to the repo's setup.
+disable-model-invocation: true
 allowed-tools: Bash Read Glob Grep
 argument-hint: [skip-audit]
 ---
 
 Promote `dev` to `main` and deploy to production on Vercel, after a security audit. Adapts to the repo: app in root or a monorepo subdirectory, E2E tests optional, git-integration push or CLI deploy, repo-specific security checks optional.
 
-**This workflow runs without confirmation. The user said /deploy which means DO IT.** The one thing that stops it is a blocker from the security audit (step 5).
+Typing `/deploy` authorises running this workflow, so don't ask before each step. Every stop condition below still applies, the security audit's blockers (step 5) included. In auto mode, Claude Code asks once, at the production command in step 8 (`git push origin main` or `vercel deploy --prod`): that prompt is the single approval.
 
 ## Steps
 
@@ -62,7 +63,7 @@ Promote `dev` to `main` and deploy to production on Vercel, after a security aud
 
 6. **Run E2E tests — only if Playwright is configured.** If a `playwright.config.*` exists in APP_DIR or the repo root, run `npx playwright test --reporter=line` from that directory (timeout: 180s). If any test fails, abort: "E2E tests failed — fix before deploying." Report the pass count. If there is no Playwright config, skip and note "No E2E suite — skipped."
 
-7. **Check for commits to promote** (only when a `dev` branch exists). Run `git log main..dev --oneline`. If it is empty AND main has already been deployed to production, say "dev is already up to date with main — nothing to deploy." and stop. Otherwise promote immediately, no confirmation:
+7. **Check for commits to promote** (only when a `dev` branch exists). Run `git log main..dev --oneline`. If it is empty AND main has already been deployed to production, say "dev is already up to date with main — nothing to deploy." and stop. Otherwise promote without asking; the one approval comes at step 8:
    ```
    git checkout main
    git merge dev --no-edit
@@ -72,6 +73,7 @@ Promote `dev` to `main` and deploy to production on Vercel, after a security aud
    - **Git integration** (a git remote exists and the Vercel project deploys from it): from `main`, `git push origin main`. Vercel auto-deploys. Return to `dev`.
    - **CLI deploy** (no git remote, or the Vercel project has no git integration; `.vercel/project.json` exists): from `main`, run `vercel deploy --prod --yes`, then return to `dev` if it exists.
    - If the repo isn't Vercel-linked at all (no `.vercel/project.json`), abort: "Not linked to a Vercel project — run `vercel link` first."
+   - If the user declines the production command when auto mode asks, stop. Return to `dev` if it exists, and tell them nothing shipped and, if step 7 merged, that local `main` now holds the merge, ahead of `origin/main`.
 
 9. **Check production after the deploy** (only if `package.json` has an `audit:security` script).
    - Wait until the production deployment is Ready (`vercel ls` / `vercel inspect`).

@@ -19,11 +19,11 @@ The build note explains why each part exists: [Building a harness so a team of o
 | `skills/video-to-skill` | Watches a tutorial and writes a skill from it. Also packaged as [watch & learn](https://github.com/axel-pm/watch-n-learn). |
 | `skills/video-essence` | Watches a reference video and turns its style into a spec for something else. |
 | `scripts/no-client-names.sh` | This repository is public. The guard fails if a client's name is in its files or history, and blocks a push that would publish one. The names live outside every repository, in `~/.claude/private/client-names.txt`. |
-| `settings.example.json` | The hook wiring, and the permission rules that make auto mode ask before a production deploy or a database migration, and let it remove a project's worktrees without asking. |
+| `settings.example.json` | The hook wiring, and the permission rules that make auto mode ask before a production deploy (`vercel deploy --prod` or `git push origin main`) or a database migration (`supabase db push`), and let it remove a project's worktrees without asking. |
 
 ## Enforced or only asked
 
-The permission rules are enforced: in auto mode, Claude Code stops and asks before `vercel deploy --prod` or `supabase db push`, whatever the agent intends. The rest of this repository is a request the agent can skip. The plan hook reminds and never blocks, `/deploy` runs its checks only when invoked, and `CLAUDE.md` is an instruction.
+The permission rules are enforced: in auto mode, Claude Code stops and asks before either production command, `vercel deploy --prod` or `git push origin main`, and before `supabase db push`, whatever the agent intends. That prompt is the one approval `/deploy` waits for, and `/deploy` starts only when you type it, because its frontmatter sets `disable-model-invocation`. The rest of this repository is a request the agent can skip. The plan hook reminds and never blocks, `/deploy` runs its checks only when invoked, and `CLAUDE.md` is an instruction.
 
 The checks that decide whether work ships, such as CI, validators and tool allowlists for headless agents, live in each project's own repository.
 
