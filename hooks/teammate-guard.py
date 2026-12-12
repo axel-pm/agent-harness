@@ -7,7 +7,8 @@ A PreToolUse hook for Bash, and a PreSkillShellCommand hook for commands a skill
 In a teammate or subagent session it refuses, with exit 2 and a one-line reason on stderr:
   - any `git push`
   - `git merge` or `git pull` on main or master, including right after
-    `git checkout main` / `git switch main` in the same command
+    `git checkout main` / `git switch main` in the same command, and any merge or pull
+    that names its repository with --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE
   - a Vercel deploy: `vercel`, `vercel deploy`, `redeploy`, `promote` or `rollback`
   - `supabase db push`
 It reads `git -C <dir>` and other git options before the subcommand, follows `cd ... &&`
@@ -37,6 +38,9 @@ VERCEL_DEPLOYS = {"deploy", "redeploy", "promote", "rollback"}
 SUPABASE_VALUE = {"--workdir", "--profile", "-o", "--output", "--dns-resolver", "--network-id"}
 RISKY = re.compile(r"\bgit\b.*\b(push|merge|pull)\b|\bvercel\b|\bsupabase\b.*\bdb\b.*\bpush\b", re.S)
 UNKNOWN = object()  # a branch this command switched to that can't be read from the text
+DETACHED = object()  # HEAD detached by this command: a merge there isn't a merge on main
+REPO_SELECTORS = ("--git-dir", "--work-tree")
+REPO_SELECTOR_VARS = ("GIT_DIR=", "GIT_WORK_TREE=")
 
 
 def delegated(p, env):
@@ -69,15 +73,19 @@ def resolve(base, path):
     return os.path.normpath(os.path.join(base, path)) if base else None
 
 
-def current_branch(gdir):
-    if not gdir or not os.path.isdir(gdir):
+def git_out(where, *args):
+    """The output of `git -C where <args>`, or None if it fails."""
+    if not where or not os.path.isdir(where):
         return None
     try:
-        r = subprocess.run(["git", "-C", gdir, "symbolic-ref", "--quiet", "--short", "HEAD"],
-                           capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["git", "-C", where, *args], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
-    return r.stdout.strip() or None
+    return r.stdout if r.returncode == 0 else None
+
+
+def current_branch(gdir):
+    return (git_out(gdir, "symbolic-ref", "--quiet", "--short", "HEAD") or "").strip() or None
 
 
 def positionals(args, takes_value):
@@ -94,19 +102,33 @@ def positionals(args, takes_value):
     return out
 
 
-def switched_to(sub, args):
-    """The branch `git checkout`/`git switch` moves to, None if it doesn't switch, UNKNOWN if unclear."""
+def switched_to(sub, args, where):
+    """Where `git checkout` or `git switch` leaves HEAD: a branch name, DETACHED, UNKNOWN when
+    the text can't say, or None when it stays where it was (a checkout of files)."""
+    if "--detach" in args or (sub == "switch" and "-d" in args):
+        return DETACHED
     if sub == "checkout" and "--" in args:
         return None  # restores files, stays on the branch
+    creates = {"checkout": ("-b", "-B", "--orphan"),
+               "switch": ("-c", "-C", "--create", "--force-create", "--orphan")}[sub]
     for i, a in enumerate(args):
-        if a in ("-b", "-B", "-c", "-C", "--orphan") and i + 1 < len(args):
+        if a in creates and i + 1 < len(args):
             return args[i + 1]
         if a in ("-t", "--track") and i + 1 < len(args) and not args[i + 1].startswith("-"):
             return args[i + 1].split("/", 1)[-1]
     pos = positionals(args, {"--conflict", "--pathspec-from-file"})
     if not pos:
         return None
-    return UNKNOWN if pos[0] == "-" else pos[0]
+    if pos[0] == "-":
+        return UNKNOWN
+    # A branch if one exists by that name, or git can make one from a remote branch of that
+    # name. main and master count anyway, so a teammate can't slip a merge past by them.
+    if pos[0] in MAIN_BRANCHES or git_out(where, "rev-parse", "--verify", "--quiet", f"refs/heads/{pos[0]}") \
+            or git_out(where, "for-each-ref", "--count=1", "--format=x", f"refs/remotes/*/{pos[0]}"):
+        return pos[0]
+    if sub == "checkout" and git_out(where, "rev-parse", "--verify", "--quiet", f"{pos[0]}^{{commit}}"):
+        return DETACHED  # a tag or commit
+    return None  # files, or a switch that fails: HEAD stays
 
 
 def unwrap(words, i):
@@ -144,21 +166,29 @@ def check(cmd, cwd, why):
             cwd = resolve(cwd, target) if target != "-" else None
         elif prog == "git":
             j = 0
+            other_repo = any(w.startswith(REPO_SELECTOR_VARS) for w in words[:i])
             while j < len(args) and args[j].startswith("-"):
                 if args[j] == "-C" and j + 1 < len(args):
                     where = resolve(where, args[j + 1])
+                other_repo = other_repo or args[j].split("=", 1)[0] in REPO_SELECTORS
                 j += 2 if args[j] in GIT_VALUE else 1
             sub, rest = (args[j], args[j + 1:]) if j < len(args) else (None, [])
             if sub == "push":
                 found = "git push"
             if sub in ("checkout", "switch"):
-                b = switched_to(sub, rest)
+                b = switched_to(sub, rest, where)
                 if b is not None:
                     branches[where] = b
             if sub in ("merge", "pull"):
-                b = branches[where] if where in branches else current_branch(where)
-                if b in MAIN_BRANCHES:
-                    found = f"git {sub} on {b}"
+                if other_repo and why:  # can't tell which repository's branch it changes: fail closed
+                    found = f"git {sub} with --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE, " \
+                            "which this hook can't trace to a branch"
+                else:
+                    b = branches[where] if where in branches else current_branch(where)
+                    if b in MAIN_BRANCHES:
+                        found = f"git {sub} on {b}"
+                    elif b is UNKNOWN and why:  # after `git checkout -`: it may be main
+                        found = f"git {sub} after a branch switch this hook can't read"
         elif prog == "vercel":
             if not any(a in ("-h", "--help", "-v", "--version") for a in args):
                 pos = positionals(args, VERCEL_VALUE)

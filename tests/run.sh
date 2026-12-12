@@ -194,6 +194,11 @@ check "codex guard refuses a bad call after cd ... &&" refused "< /dev/null" "cd
 check "codex guard refuses the codex e alias too" refused "missing -m" "codex e prompt"
 check "codex guard allows the form in a skill's command" allowed "$(codex_form)" PreSkillShellCommand
 check "codex guard refuses in a skill's command" refused "< /dev/null" "$(codex_form "< /dev/null")" PreSkillShellCommand
+# Quoting and comments: a comment is not a command, and quoted text can't open a here-document.
+check "codex guard allows a comment after the form" allowed "$(codex_form) # don't wait"
+check "codex guard sees past a quoted <<" refused "codex exec review" \
+  "$(printf '%s\n%s' "printf '%s\\n' '<<END'" "codex exec review --base main")"
+check "codex guard sees into a quoted \$(...)" refused "< /dev/null" "out=\"\$($(codex_form "< /dev/null"))\""
 guard_bad_payload() { echo "not json" | "$REPO/hooks/codex-exec-guard.py"; }
 check "codex guard allows a payload it can't read" quiet guard_bad_payload
 
@@ -203,6 +208,9 @@ for r in on-main on-feature; do
   git init -q -b main "$TMP/$r" && git -C "$TMP/$r" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
 done
 git -C "$TMP/on-feature" checkout -q -b feature
+git -C "$TMP/on-main" branch -q feature  # on-main also has a feature branch and a tracked file
+echo x >"$TMP/on-main/README.md" && git -C "$TMP/on-main" add README.md &&
+  git -C "$TMP/on-main" -c user.name=t -c user.email=t@example.com commit -q -m readme
 tguard() {  # tguard <who: lead|agent|subagent|env|worktree> <cwd> <command> [event]: the guard's exit code
   local who=$1 cwd=$2 cmd=$3 event=${4:-PreToolUse} extra='{}'
   case $who in
@@ -231,15 +239,25 @@ refused_forms=(
   "$F|vercel --prod"
   "$F|npx vercel@latest deploy"
   "$F|supabase db push"
+  "$M|git checkout README.md && git merge HEAD"
+  "$F|git checkout - && git merge feature"
+  "$F|git --git-dir=$M/.git --work-tree=$M merge HEAD"
+  "$F|GIT_DIR=$M/.git git merge HEAD"
+  "$M|$(printf '%s\n%s' "printf '%s\\n' '<<END'" "git merge HEAD")"
+  "$F|out=\"\$(git push origin feature 2>&1)\""
+  "$F|$(printf "cat <<EOF\n\$(git push)\nEOF")"
 )
 for form in "${refused_forms[@]}"; do
-  shown=${form#*|}; shown=${shown//$TMP/\$TMP}
+  shown=${form#*|}; shown=${shown//$TMP/\$TMP}; shown=${shown//$'\n'/\\n}
   check "teammate guard refuses: $shown" tg_refused agent "${form%%|*}" "${form#*|}"
   check "teammate guard leaves the lead alone: $shown" tg_allowed lead "${form%%|*}" "${form#*|}"
 done
 for form in "$F|git status && git log --oneline -3" "$F|git commit -m 'push and merge later'" "$F|git merge main" \
-  "$M|git checkout feature && git merge main" "$F|vercel env pull .env.local" "$F|supabase db diff"; do
-  check "teammate guard allows: ${form#*|}" tg_allowed agent "${form%%|*}" "${form#*|}"
+  "$M|git checkout feature && git merge main" "$F|vercel env pull .env.local" "$F|supabase db diff" \
+  "$M|git checkout --detach main && git merge feature" "$F|echo ';' git push --help" \
+  "$F|$(printf "cat <<'EOF'\n\$(git push)\nEOF")"; do
+  shown=${form#*|}; shown=${shown//$'\n'/\\n}
+  check "teammate guard allows: $shown" tg_allowed agent "${form%%|*}" "${form#*|}"
 done
 check "teammate guard spots a subagent by agent_id" tg_refused subagent "$F" "git push"
 check "teammate guard spots a teammate by its environment" tg_refused env "$F" "git push"
@@ -254,6 +272,8 @@ check "teammate guard refuses a push after cd into a worktree" tg_refused lead "
 check "teammate guard names the worktree it refused in" grep -qF "$TMP/repo/.worktrees/x" "$TMP/tguard.err"
 check "teammate guard refuses a push with -C into a worktree" tg_refused lead "$TMP/repo" "git -C .worktrees/x push"
 check "teammate guard refuses a deploy with --cwd into a worktree" tg_refused lead "$TMP/repo" "vercel --cwd .worktrees/x --prod"
+check "teammate guard says why it refuses --git-dir" tg_refused agent "$F" "git --git-dir=$M/.git merge HEAD"
+check "teammate guard names --git-dir in its reason" grep -qF -- "--git-dir" "$TMP/tguard.err"
 check "teammate guard refuses in a skill's command" tg_refused agent "$F" "git push" PreSkillShellCommand
 check "teammate guard says why in its reason" grep -q "never push, merge to main or deploy" "$TMP/tguard.err"
 tguard_bad_payload() { echo "not json" | CLAUDE_CODE_USER_DELEGATED_SESSION=1 "$REPO/hooks/teammate-guard.py"; }
