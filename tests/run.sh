@@ -306,13 +306,42 @@ linked_guard teammate-guard.py "git push"; code=$?
 check "linked teammate guard finds its helper" test "$code" -eq 2
 
 # Settings and skills.
-check "settings.example.json parses" quiet jq -e '.hooks.SessionEnd' "$REPO/settings.example.json"
-while read -r cmd; do  # each hook the example settings run is a script in hooks/
-  check "settings hook ${cmd##*/} is in hooks/" test -x "$REPO/hooks/${cmd##*/}"
-done < <(jq -r '.. | objects | select(.type? == "command") | .command | split(" ")[0]' "$REPO/settings.example.json" | sort -u)
+SETTINGS="$REPO/settings.example.json"
+check "settings.example.json parses" quiet jq -e '.hooks.SessionEnd' "$SETTINGS"
+# Each hook command is "$HOME/.claude/hooks/<script>" in quotes, so a space in HOME can't split it,
+# then any plain arguments. The script ships in hooks/.
+quoted_hook() {  # quoted_hook <command>
+  local path=${1#\"}; path=${path%%\"*}
+  case $1 in "\"$path\"" | "\"$path\" "*) ;; *) return 1 ;; esac
+  test "${path%/*}" = "\$HOME/.claude/hooks" && test -x "$REPO/hooks/${path##*/}"
+}
+while read -r cmd; do
+  name=${cmd#*hooks/}
+  check "settings run hooks/${name/\"/} by its quoted path" quoted_hook "$cmd"
+done < <(jq -r '.. | objects | select(.type? == "command") | .command' "$SETTINGS" | sort -u)
+spaced="$TMP/home with space"
+mkdir -p "$spaced/.claude/hooks"
+ln -s "$REPO"/hooks/*.py "$spaced/.claude/hooks/"
+spaced_run() {  # spaced_run <command from the settings>: run it as the shell would, with a space in HOME
+  echo '{"cwd": "/", "tool_input": {"command": "pwd"}}' | HOME="$spaced" sh -c "$1" 2>&1
+}
+while read -r cmd; do
+  name=${cmd##*/}
+  check "settings run ${name%\"} with a space in HOME" quiet spaced_run "$cmd"
+done < <(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command' "$SETTINGS")
+# Both guards run on Bash calls and on skills' shell commands, and block if they fail to run.
+for event in PreToolUse PreSkillShellCommand; do
+  for want in "codex-exec-guard.py|Bash(codex *)" "teammate-guard.py|"; do
+    script=${want%%|*} cond=${want#*|}
+    check "settings $event run $script${cond:+ if $cond}, blocking on failure" quiet jq -e \
+      --arg ev "$event" --arg c "\"\$HOME/.claude/hooks/$script\"" --arg cond "$cond" \
+      "[.hooks[\$ev][]? | select(.matcher == \"Bash\") | .hooks[]
+        | select(.command == \$c and (.if // \"\") == \$cond and .onFailure == \"block\")] | length == 1" "$SETTINGS"
+  done
+done
 for rule in 'Bash(vercel deploy --prod:*)' 'Bash(vercel --prod:*)' 'Bash(git push origin main:*)' \
   'Bash(git push origin HEAD:main:*)'; do
-  check "settings soft-deny $rule" quiet jq -e --arg r "$rule" ".autoMode.soft_deny | index(\$r)" "$REPO/settings.example.json"
+  check "settings soft-deny $rule" quiet jq -e --arg r "$rule" ".autoMode.soft_deny | index(\$r)" "$SETTINGS"
 done
 for skill in "$REPO"/skills/*/; do
   check "skill $(basename "$skill") validates" quiet python3 -I "$REPO/skills/video-to-skill/scripts/validate_skill.py" "$skill"

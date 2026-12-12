@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/plan-mode-unknowns-nudge.sh",
+            "command": "\"$HOME/.claude/hooks/plan-mode-unknowns-nudge.sh\"",
             "timeout": 10,
             "statusMessage": "Checking for unsurfaced unknowns..."
           }
@@ -39,21 +39,14 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(codex exec*)",
-            "command": "$HOME/.claude/hooks/codex-exec-guard.py",
+            "if": "Bash(codex *)",
+            "command": "\"$HOME/.claude/hooks/codex-exec-guard.py\"",
             "timeout": 10,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "if": "Bash(codex e *)",
-            "command": "$HOME/.claude/hooks/codex-exec-guard.py",
-            "timeout": 10,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "$HOME/.claude/hooks/teammate-guard.py",
+            "command": "\"$HOME/.claude/hooks/teammate-guard.py\"",
             "timeout": 10,
             "onFailure": "block"
           }
@@ -66,21 +59,14 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(codex exec*)",
-            "command": "$HOME/.claude/hooks/codex-exec-guard.py",
+            "if": "Bash(codex *)",
+            "command": "\"$HOME/.claude/hooks/codex-exec-guard.py\"",
             "timeout": 10,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "if": "Bash(codex e *)",
-            "command": "$HOME/.claude/hooks/codex-exec-guard.py",
-            "timeout": 10,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "$HOME/.claude/hooks/teammate-guard.py",
+            "command": "\"$HOME/.claude/hooks/teammate-guard.py\"",
             "timeout": 10,
             "onFailure": "block"
           }
@@ -92,7 +78,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/session-log-start.sh",
+            "command": "\"$HOME/.claude/hooks/session-log-start.sh\"",
             "timeout": 10
           }
         ]
@@ -103,7 +89,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/session-log-end.sh",
+            "command": "\"$HOME/.claude/hooks/session-log-end.sh\"",
             "timeout": 10
           }
         ]
@@ -115,7 +101,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/teammate-cleanup.py sent",
+            "command": "\"$HOME/.claude/hooks/teammate-cleanup.py\" sent",
             "timeout": 10
           }
         ]
@@ -126,7 +112,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/teammate-cleanup.py idle",
+            "command": "\"$HOME/.claude/hooks/teammate-cleanup.py\" idle",
             "timeout": 10
           }
         ]
@@ -137,7 +123,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.claude/hooks/teammate-cleanup.py stop",
+            "command": "\"$HOME/.claude/hooks/teammate-cleanup.py\" stop",
             "timeout": 10
           }
         ]
