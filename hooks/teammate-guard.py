@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Teammates and subagents never push, merge to main or deploy: the hook behind that rule
-in CLAUDE.md ("Use agent teams where they fit"). Only the lead does those, when the user
+(CLAUDE.md, "Use agent teams where they fit"). Only the lead does those, when the user
 asks.
 
 A PreToolUse hook for Bash, and a PreSkillShellCommand hook for commands a skill injects.

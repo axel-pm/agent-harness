@@ -40,7 +40,7 @@ Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` i
   - Give each teammate a complete brief: the goal, the files it owns, what's already ruled out, the checks to run and what to report back. Every handback includes the commands it ran and their actual output, so you check evidence rather than a claim.
   - A teammate that edits code works on its own branch, in its own worktree where the worktree section puts it: `.worktrees/<name>`, or the folder the project already uses (see "Git worktrees stay inside the project folder").
   - Before you accept a teammate's work, Codex reviews it where the rule calls for it (see "Codex reviews what merges, and anything high-stakes"). Then merge the branches in a fixed order and run the project's full checks after each merge.
-  - Teammates never push, merge to the main branch or deploy: you merge after review, and shipping is the user's call.
+  - Teammates and subagents never push, merge into main or deploy, with any tool. In their sessions, `~/.claude/hooks/teammate-guard.py` refuses `git push`, a merge or pull into main, Vercel deploys and `supabase db push`. You merge after review, and shipping is the user's call.
 - **Teammates open in their own panes,** so the user can watch the work. `teammateMode: "auto"` in `~/.claude/settings.json` (see `settings.example.json`) opens each named teammate in a split pane under tmux or cmux, and runs it in-process in any other terminal.
   - Claude Code reads the mode only at startup. A session started before the setting, or relaunched without it (cmux's restore runs `claude --resume` with no `--teammate-mode`), keeps teammates in-process, and a running teammate can't move into a pane.
   - After spawning, check with `cmux tree --workspace "$CMUX_WORKSPACE_ID"`. If no pane opened, tell the user, and suggest restarting the lead once its current teammates have finished (restarting kills in-process teammates).
@@ -68,16 +68,14 @@ A reviewer from another vendor, which hasn't seen how the work was written, read
 - **Skip:**
   - read-only lookups and research handbacks outside the high-stakes list, which change nothing;
   - work whose brief, or the user, forbids sending its content to outside services. Tell the user you skipped the review and why.
-- **The command,** from the worktree that holds the work, read-only, with the model named on the command line:
+- **The command,** from the worktree that holds the work. Don't use `codex exec review`, and always pass `-m`, the effort, `-s read-only` and `< /dev/null`. `~/.claude/hooks/codex-exec-guard.py` refuses a direct call that breaks this, but can't see one inside a script:
   `codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s read-only -o <scratchpad>/codex-<name>.md "<prompt>" < /dev/null`
-  - The prompt names the range (`git diff <base>...<branch>` or `git show <sha>`). For high-stakes work that isn't a diff, it gives the report and the files it rests on.
-  - Not `codex exec review`: with `--base` or `--commit` it takes no prompt, so it can't be told what not to read.
-  - Close stdin (`< /dev/null`), or a backgrounded `codex exec` waits for input forever. A long review can run in the background; you're told when it ends.
+  - The prompt names the range (`git diff <base>...<branch>` or `git show <sha>`). For high-stakes work that isn't a diff, it gives the report and the files it rests on. A long review can run in the background; you're told when it ends.
 - **The model** (December 2026; check Codex's models page when one is retired):
   - By default, GPT-6.2 Sol at medium effort, which OpenAI names for reviewing changes. Higher effort found one more bug in 81 in one vendor's test, at the cost of 88 more comments to triage.
   - For high-stakes work, GPT-6.2 Astra at high effort (`-m gpt-6.2-astra -c 'model_reasoning_effort="high"'`). It finds more, but costs four times as much and raises far more false alarms.
   - Don't go above high: it adds little, and its noise grows.
-  - Pass the model and the effort on the command line, because `~/.codex/config.toml` sets another model for other work. Then check the log's header (`model:`, `reasoning effort:`): Codex quietly picks another effort when a model doesn't support the one asked for.
+  - Check the log's header (`model:`, `reasoning effort:`): Codex quietly picks another effort when a model doesn't support the one asked for.
 - **The prompt:**
   - Start with what Codex must not read: anything outside the repository, and any private source the project's instructions keep from outside tools.
   - Give it the brief exactly as the teammate got it (for your own work, the user's request), and the work, not your own verdict, so its read isn't anchored on yours.
