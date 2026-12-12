@@ -423,15 +423,18 @@ check "validator doesn't take a cue from a YAML comment" validate_fails comment-
 # CLAUDE.md drift: every hook it names ships in hooks/, every rule a hook cites is one of its
 # headings, and it stays within a line budget, since longer files are followed less closely
 # and every session pays for each line.
-hook_refs() {  # hook_refs <file>: each hooks/<path> it names, as ~/.claude/hooks/, $HOME/.claude/hooks/ or hooks/
-  grep -oE "(^|[^A-Za-z0-9._/-]|~/\\.claude/|\\\$HOME/\\.claude/)hooks/[A-Za-z0-9._/-]*[A-Za-z0-9_-]" "$1" |
-    sed 's|.*hooks/|hooks/|' | sort -u
+# hook_refs <file>: each hooks/<path> it names, written as hooks/, ./hooks/, ~/.claude/hooks/ or
+# $HOME/.claude/hooks/. Only that leading part is dropped, so every later folder is kept.
+hook_refs() {
+  grep -oE "(^|[^A-Za-z0-9._/~\$-])(\\./|~/\\.claude/|\\\$HOME/\\.claude/)?hooks/[A-Za-z0-9._/-]*[A-Za-z0-9_-]" "$1" |
+    sed -E "s#^[^A-Za-z0-9._/~\$-]?(\\./|~/\\.claude/|\\\$HOME/\\.claude/)?##" | LC_ALL=C sort -u
 }
 logical_lines() { grep -c '' "$1"; }  # counts a last line with no newline, unlike wc -l
-printf "Run \`hooks/missing.py\`, then ~/.claude/hooks/a.py and \$HOME/.claude/hooks/b.sh. Not .git/hooks/pre-push." \
+printf "%s\n" "Run \`hooks/missing.py\`, then ~/.claude/hooks/a.py and \$HOME/.claude/hooks/b.sh." \
+  "Also ./hooks/c.py and hooks/missing/hooks/teammate-guard.py. Not .git/hooks/pre-push or ../hooks/d.py." \
   >"$TMP/drift.md"
-check "drift check finds every form of hooks/ path, and no other" \
-  test "$(hook_refs "$TMP/drift.md" | tr '\n' ' ')" = "hooks/a.py hooks/b.sh hooks/missing.py "
+check "drift check finds every form of hooks/ path, and no other" test "$(hook_refs "$TMP/drift.md" | tr '\n' ' ')" = \
+  "hooks/a.py hooks/b.sh hooks/c.py hooks/missing.py hooks/missing/hooks/teammate-guard.py "
 { seq 120; printf 121; } >"$TMP/long.md"
 check "line budget counts a last line with no newline" test "$(logical_lines "$TMP/long.md")" -eq 121
 while read -r ref; do
