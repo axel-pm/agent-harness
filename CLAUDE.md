@@ -54,6 +54,15 @@ Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` i
   - Teammates never push, merge to the main branch or deploy.
 - **Say so:** tell the user in one line which teammates you started and what each one owns.
 
+## Plan phases around end-to-end slices and parallel work
+
+When a plan or backlog spans several phases, order it around what can work end to end and what agent teams can build at the same time. Don't just queue tasks by phase number.
+
+- **Build an end-to-end slice first.** If a thin version of a target experience can work from start to finish, prioritise it: the data, the server side, what a person sees, and the check that proves it works. Widen each layer afterwards. One slice a person can use beats several finished layers nobody can. For example, if replies from a new channel should show up in a dashboard, first make one reply travel the whole way (fetch, store, show, test), then handle the edge cases.
+- **Find the parallel tracks.** For each phase, list the work that doesn't depend on it: fixes, setup, content, and groundwork for a later phase. Where two or more pieces own separate files and don't wait on each other, plan them as teammates working at once (see "Use agent teams where they fit").
+- **Order by dependency, not by phase number.** Work from a later phase that nothing blocks can start now. Work in the current phase that waits on a decision, or on a step only the user can take, moves aside with its blocker named.
+- **Show it in the plan:** for each phase, the slice it delivers, the tracks beside it, which teammate owns each track, and what blocks what.
+
 ## Codex reviews every teammate's work
 
 Every time a teammate or subagent hands back work as done, have Codex review it before you accept it, merge it or tell the user it's done. That covers code, tests, docs, config, an audit or a plan, small or large. When the teammate sends fixes, Codex reviews the new commits too. No exceptions, and nobody else's say-so stands in for it.
