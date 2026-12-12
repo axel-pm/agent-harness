@@ -52,6 +52,9 @@ Agent teams are on for every session (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` i
   - A teammate that edits code works in its own `<repo>/.worktrees/<name>` on its own branch (see "Git worktrees stay inside the project folder").
   - Codex reviews each teammate's work before you accept it (see "Codex reviews every teammate's work"). Then you merge the branches in a fixed order and run the project's full checks after each merge.
   - Teammates never push, merge to the main branch or deploy.
+- **Teammates open in their own panes,** so the user can watch the work. `teammateMode: "auto"` in `~/.claude/settings.json` (see `settings.example.json`) opens each named teammate in a split pane under tmux or cmux, and runs it in-process in any other terminal.
+  - Claude Code reads the mode only at startup. A session started before the setting, or relaunched without it (cmux's restore runs `claude --resume` with no `--teammate-mode`), keeps teammates in-process, and a running teammate can't move into a pane.
+  - After spawning, check with `cmux tree --workspace "$CMUX_WORKSPACE_ID"`. If no pane opened, tell the user, and suggest restarting the lead once its current teammates have finished (restarting kills in-process teammates).
 - **Say so:** tell the user in one line which teammates you started and what each one owns.
 
 ## Plan phases around end-to-end slices and parallel work
