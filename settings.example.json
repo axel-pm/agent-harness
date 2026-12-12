@@ -16,6 +16,7 @@
       "$defaults",
       "Bash(supabase db push:*)",
       "Bash(vercel deploy --prod:*)",
+      "Bash(vercel --prod:*)",
       "Bash(git push origin main:*)",
       "Bash(git push origin HEAD:main:*)"
     ]

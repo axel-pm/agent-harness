@@ -227,6 +227,16 @@ done
 check "teammate guard spots a subagent by agent_id" tg_refused subagent "$F" "git push"
 check "teammate guard spots a teammate by its environment" tg_refused env "$F" "git push"
 check "teammate guard spots a teammate by its .worktrees/ folder" tg_refused worktree "$TMP/repo/.worktrees/x" "git push"
+# The .worktrees/ signal goes by the folder each command runs in, not the session's cwd, so the
+# lead can review from inside a teammate's worktree and still merge into the main checkout.
+check "teammate guard lets the lead merge with -C from a worktree cwd" \
+  tg_allowed lead "$TMP/repo/.worktrees/x" "git -C $M merge feature"
+check "teammate guard lets the lead cd out of a worktree to merge" \
+  tg_allowed lead "$TMP/repo/.worktrees/x" "cd $M && git merge feature"
+check "teammate guard refuses a push after cd into a worktree" tg_refused lead "$TMP/repo" "cd .worktrees/x && git push"
+check "teammate guard names the worktree it refused in" grep -qF "$TMP/repo/.worktrees/x" "$TMP/tguard.err"
+check "teammate guard refuses a push with -C into a worktree" tg_refused lead "$TMP/repo" "git -C .worktrees/x push"
+check "teammate guard refuses a deploy with --cwd into a worktree" tg_refused lead "$TMP/repo" "vercel --cwd .worktrees/x --prod"
 check "teammate guard refuses in a skill's command" tg_refused agent "$F" "git push" PreSkillShellCommand
 check "teammate guard says why in its reason" grep -q "never push, merge to main or deploy" "$TMP/tguard.err"
 tguard_bad_payload() { echo "not json" | CLAUDE_CODE_USER_DELEGATED_SESSION=1 "$REPO/hooks/teammate-guard.py"; }
@@ -263,7 +273,8 @@ check "settings.example.json parses" quiet jq -e '.hooks.SessionEnd' "$REPO/sett
 while read -r cmd; do  # each hook the example settings run is a script in hooks/
   check "settings hook ${cmd##*/} is in hooks/" test -x "$REPO/hooks/${cmd##*/}"
 done < <(jq -r '.. | objects | select(.type? == "command") | .command | split(" ")[0]' "$REPO/settings.example.json" | sort -u)
-for rule in 'Bash(vercel deploy --prod:*)' 'Bash(git push origin main:*)' 'Bash(git push origin HEAD:main:*)'; do
+for rule in 'Bash(vercel deploy --prod:*)' 'Bash(vercel --prod:*)' 'Bash(git push origin main:*)' \
+  'Bash(git push origin HEAD:main:*)'; do
   check "settings soft-deny $rule" quiet jq -e --arg r "$rule" ".autoMode.soft_deny | index(\$r)" "$REPO/settings.example.json"
 done
 for skill in "$REPO"/skills/*/; do

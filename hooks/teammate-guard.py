@@ -13,9 +13,11 @@ In a teammate or subagent session it refuses, with exit 2 and a one-line reason 
 It reads `git -C <dir>` and other git options before the subcommand, follows `cd ... &&`
 chains, and sees through npx, bunx and `pnpm|yarn|npm dlx|exec`.
 
-A session counts as a teammate or subagent when the payload has agent_type or agent_id,
-CLAUDE_CODE_USER_DELEGATED_SESSION is set, or the payload's cwd is inside a .worktrees/
-folder. The lead's session gets none of these, so this hook always exits 0 there.
+A session counts as a teammate or subagent when the payload has agent_type or agent_id, or
+CLAUDE_CODE_USER_DELEGATED_SESSION is set. As a fallback for any session, a command is also
+refused when it runs inside a .worktrees/ folder: the session's cwd, then any `cd` earlier in
+the same command, then `git -C`, `vercel --cwd` or `supabase --workdir`. So the lead can cd
+into a teammate's worktree to review it, and still merge with `git -C <repo> merge ...`.
 """
 import json
 import os
@@ -43,9 +45,21 @@ def delegated(p, env):
         return "agent_type or agent_id in the hook payload"
     if env.get("CLAUDE_CODE_USER_DELEGATED_SESSION"):
         return "CLAUDE_CODE_USER_DELEGATED_SESSION is set"
-    if "/.worktrees/" in str(p.get("cwd") or "") + "/":
-        return "working inside a .worktrees/ folder"
     return ""
+
+
+def in_worktree(folder):
+    return bool(folder) and "/.worktrees/" in folder + "/"
+
+
+def option_value(args, name):
+    """The value of `name <value>` or `name=<value>` in args, else None."""
+    for i, a in enumerate(args):
+        if a == name and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith(name + "="):
+            return a[len(name) + 1:]
+    return None
 
 
 def resolve(base, path):
@@ -111,8 +125,12 @@ def unwrap(words, i):
     return prog, args
 
 
-def check(cmd, cwd):
-    from shellwords import command_start, simple_commands  # here, so the lead never depends on it
+def check(cmd, cwd, why):
+    """The first command this session may not run, as (what, why it counts), else None.
+
+    `why` says why the whole session counts as a teammate, or is "" for the lead. Then only
+    a command that runs inside a .worktrees/ folder is refused."""
+    from shellwords import command_start, simple_commands  # here, so most lead commands never need it
 
     branches = {}  # repo folder -> branch this command switched it to
     for words, _ in simple_commands(cmd):
@@ -120,35 +138,43 @@ def check(cmd, cwd):
         if i >= len(words):
             continue
         prog, args = unwrap(words, i)
+        found, where = None, cwd  # what this command does that a teammate may not, and where it runs
         if prog in ("cd", "pushd"):
             target = next((a for a in args if not a.startswith("-")), "~")
             cwd = resolve(cwd, target) if target != "-" else None
         elif prog == "git":
-            j, gdir = 0, cwd
+            j = 0
             while j < len(args) and args[j].startswith("-"):
                 if args[j] == "-C" and j + 1 < len(args):
-                    gdir = resolve(gdir, args[j + 1])
+                    where = resolve(where, args[j + 1])
                 j += 2 if args[j] in GIT_VALUE else 1
             sub, rest = (args[j], args[j + 1:]) if j < len(args) else (None, [])
             if sub == "push":
-                return "git push"
+                found = "git push"
             if sub in ("checkout", "switch"):
                 b = switched_to(sub, rest)
                 if b is not None:
-                    branches[gdir] = b
+                    branches[where] = b
             if sub in ("merge", "pull"):
-                b = branches[gdir] if gdir in branches else current_branch(gdir)
+                b = branches[where] if where in branches else current_branch(where)
                 if b in MAIN_BRANCHES:
-                    return f"git {sub} on {b}"
+                    found = f"git {sub} on {b}"
         elif prog == "vercel":
-            if any(a in ("-h", "--help", "-v", "--version") for a in args):
-                continue
-            pos = positionals(args, VERCEL_VALUE)
-            if not pos or pos[0] in VERCEL_DEPLOYS or pos[0].startswith((".", "/", "~")):
-                return "a Vercel deploy"
+            if not any(a in ("-h", "--help", "-v", "--version") for a in args):
+                pos = positionals(args, VERCEL_VALUE)
+                if not pos or pos[0] in VERCEL_DEPLOYS or pos[0].startswith((".", "/", "~")):
+                    found = "a Vercel deploy"
+                    folder = option_value(args, "--cwd")
+                    where = resolve(where, folder) if folder else where
         elif prog == "supabase":
             if positionals(args, SUPABASE_VALUE)[:2] == ["db", "push"]:
-                return "supabase db push"
+                found = "supabase db push"
+                folder = option_value(args, "--workdir")
+                where = resolve(where, folder) if folder else where
+        if found:
+            reason = why or (f"it runs inside a .worktrees/ folder: {where}" if in_worktree(where) else "")
+            if reason:
+                return found, reason
     return None
 
 
@@ -158,17 +184,20 @@ def main():
         cmd = (p.get("tool_input") or {}).get("command")
     except Exception:
         sys.exit(0)
+    if not isinstance(cmd, str):
+        sys.exit(0)
     why = delegated(p, os.environ)
-    if not why or not isinstance(cmd, str):
+    if not RISKY.search(cmd):  # no push, merge, pull or deploy in the text: nothing to refuse
         sys.exit(0)
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     try:
-        found = check(cmd, p.get("cwd"))
-    except Exception as e:  # unparseable, or a bug here: refuse only what looks risky
-        found = f"a command this hook can't check ({type(e).__name__})" if RISKY.search(cmd) else None
-    if found:
+        refused = check(cmd, p.get("cwd"), why)
+    except Exception as e:  # unparseable, or a bug here: a teammate is refused, the lead isn't
+        refused = (f"a command this hook can't check ({type(e).__name__})", why) if why else None
+    if refused:
+        found, reason = refused
         print(f"teammate-guard: refused {found}: teammates and subagents never push, merge to main or "
-              f"deploy; hand the work back to the lead instead ({why}).", file=sys.stderr)
+              f"deploy; hand the work back to the lead instead ({reason}).", file=sys.stderr)
         sys.exit(2)
     sys.exit(0)
 
