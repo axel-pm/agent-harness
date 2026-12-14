@@ -363,6 +363,31 @@ tg_npm_spaced_lead() {
     2>"$TMP/tguard.err" && test ! -s "$TMP/tguard.err"
 }
 check "teammate guard sees the npm package's lead behind an option and a spaced folder" tg_npm_spaced_lead
+# Only the npm entry point itself counts: a wrapper named cli.sh in a claude-code folder is passed by.
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/tools/claude-code/cli.sh"
+chmod +x "$TMP/tools/claude-code/cli.sh"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$TMP/tools/claude-code/cli.sh" >"$TMP/fakebin/claude-pane-sh"
+chmod +x "$TMP/fakebin/claude-pane-sh"
+tg_cli_sh() {
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION bash "$TMP/fakebin/claude-pane-sh" --agent-id worker@team 2>"$TMP/tguard.err"
+  test $? -eq 2 && grep -qF "started with --agent-id" "$TMP/tguard.err"
+}
+check "teammate guard looks past a cli.sh wrapper in a claude-code folder" tg_cli_sh
+# A process line that isn't UTF-8 doesn't crash the guard: a ps that adds one, after the real list.
+mkdir -p "$TMP/badps"
+printf '#!/bin/bash\n"%s" "$@"\nprintf '"'"'99999 1 caf\\351\\n'"'"'\n' "$(command -v ps)" >"$TMP/badps/ps"
+chmod +x "$TMP/badps/ps"
+tg_bad_ps_line() {  # tg_bad_ps_line <who: lead|pane>: the lead is allowed and a pane teammate refused, no traceback
+  local run=("$TMP/fakebin/claude")
+  [ "$1" = pane ] && run=("$TMP/fakebin/claude" --agent-id probe@team)
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION PATH="$TMP/badps:$PATH" "${run[@]}" 2>"$TMP/tguard.err"
+  local code=$?
+  ! grep -q Traceback "$TMP/tguard.err" && if [ "$1" = pane ]; then test $code -eq 2; else test $code -eq 0; fi
+}
+check "teammate guard lets the lead through past a ps line that isn't UTF-8" tg_bad_ps_line lead
+check "teammate guard still refuses a pane teammate past a ps line that isn't UTF-8" tg_bad_ps_line pane
 # The folder says nothing about who runs a command: the lead works in worktrees too (14 Dec 2026).
 check "teammate guard lets the lead push from a .worktrees/ folder" \
   tg_allowed lead "$TMP/repo/.worktrees/x" "git push origin dev"

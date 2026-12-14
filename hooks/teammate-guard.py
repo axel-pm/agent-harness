@@ -55,7 +55,7 @@ def ancestors():
     give them."""
     try:
         r = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,command="], capture_output=True, text=True,
-                           timeout=5)
+                           errors="replace", timeout=5)  # a process line that isn't UTF-8 can't crash the hook
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
@@ -79,7 +79,7 @@ def is_claude(words):
     entry point (.../claude-code/cli.js). The two paths are looked for in every word, as a folder
     name with a space or a node option can push them further along."""
     return any(os.path.basename(w) == "claude" for w in words[:2]) or \
-        any("/claude/versions/" in w or "/claude-code/cli." in w for w in words)
+        any("/claude/versions/" in w or w.endswith(("/claude-code/cli.js", "/claude-code/cli.mjs")) for w in words)
 
 
 def teammate_flag(chain):
@@ -87,7 +87,9 @@ def teammate_flag(chain):
     The walk stops there, so a tmux server or terminal further up never counts. ps joins a
     process's arguments with spaces, so a lead started with a prompt that holds one of these
     flags as a word counts as a teammate: a false refusal, which the user can get past with `!`
-    (Codex's review, 14 Dec 2026; left as is)."""
+    (Codex's review, 14 Dec 2026; left as is). Two more false refusals are left as known limits:
+    a hook run through a runner started with one of these flags, and a lead run as
+    `node --some-option .../bin/claude` under a process started with a teammate's command."""
     for cmd in chain:
         words = cmd.split()
         flag = next((f for w in words for f in TEAMMATE_FLAGS if w == f or w.startswith(f + "=")), None)
