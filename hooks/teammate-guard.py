@@ -76,10 +76,10 @@ def ancestors():
 def is_claude(words):
     """Whether a command line is Claude Code's own process: `claude` (or a script of that name
     run by an interpreter), a versioned binary under .../claude/versions/, or the npm package's
-    entry point (.../claude-code/cli.js). The two paths are looked for in every word, as a folder
+    entry point (.../@anthropic-ai/claude-code/cli.js). The two paths are looked for in every word, as a folder
     name with a space or a node option can push them further along."""
     return any(os.path.basename(w) == "claude" for w in words[:2]) or \
-        any("/claude/versions/" in w or w.endswith(("/claude-code/cli.js", "/claude-code/cli.mjs")) for w in words)
+        any("/claude/versions/" in w or w.endswith(("/@anthropic-ai/claude-code/cli.js", "/@anthropic-ai/claude-code/cli.mjs")) for w in words)
 
 
 def teammate_flag(chain):

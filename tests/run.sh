@@ -320,10 +320,10 @@ check "teammate guard spots a teammate in its own pane by --team-name=" tg_pane_
 check "teammate guard spots a teammate in its own pane by --parent-session-id" tg_pane_flag --parent-session-id 1234
 check "teammate guard reads only up to the nearest claude" tg_allowed under-tmux "$F" "git push"
 # The npm package's process (node .../claude-code/cli.js) is Claude Code too: the walk stops there.
-mkdir -p "$TMP/fakebin/claude-code"
-printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/fakebin/claude-code/cli.js"
-printf '#!/bin/bash\n"%s"\nexit $?\n' "$TMP/fakebin/claude-code/cli.js" >"$TMP/fakebin/tmux-npm"
-chmod +x "$TMP/fakebin/claude-code/cli.js" "$TMP/fakebin/tmux-npm"
+mkdir -p "$TMP/fakebin/@anthropic-ai/claude-code"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/fakebin/@anthropic-ai/claude-code/cli.js"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$TMP/fakebin/@anthropic-ai/claude-code/cli.js" >"$TMP/fakebin/tmux-npm"
+chmod +x "$TMP/fakebin/@anthropic-ai/claude-code/cli.js" "$TMP/fakebin/tmux-npm"
 tg_npm_lead() {  # a lead run from the npm package, under a tmux started with a teammate's command
   jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
     env -u CLAUDE_CODE_USER_DELEGATED_SESSION "$TMP/fakebin/tmux-npm" new-session claude --agent-id probe@team \
@@ -351,11 +351,11 @@ tg_wrapper() {
 }
 check "teammate guard looks past a hook wrapper in a claude-code folder" tg_wrapper
 # The npm package's lead behind a node option, in a folder whose name has a space.
-mkdir -p "$TMP/Dev Tools/claude-code"
-printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/Dev Tools/claude-code/cli.js"
-chmod +x "$TMP/Dev Tools/claude-code/cli.js"
-# Its process line reads `/bin/bash --norc .../Dev Tools/claude-code/cli.js`, as `node --opt ...` would.
-printf '#!/bin/bash\nbash --norc "%s"\nexit $?\n' "$TMP/Dev Tools/claude-code/cli.js" >"$TMP/fakebin/tmux-spaced"
+mkdir -p "$TMP/Dev Tools/@anthropic-ai/claude-code"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/Dev Tools/@anthropic-ai/claude-code/cli.js"
+chmod +x "$TMP/Dev Tools/@anthropic-ai/claude-code/cli.js"
+# Its process line reads `/bin/bash --norc .../Dev Tools/@anthropic-ai/claude-code/cli.js`, as `node --opt ...` would.
+printf '#!/bin/bash\nbash --norc "%s"\nexit $?\n' "$TMP/Dev Tools/@anthropic-ai/claude-code/cli.js" >"$TMP/fakebin/tmux-spaced"
 chmod +x "$TMP/fakebin/tmux-spaced"
 tg_npm_spaced_lead() {
   jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
@@ -374,9 +374,19 @@ tg_cli_sh() {
   test $? -eq 2 && grep -qF "started with --agent-id" "$TMP/tguard.err"
 }
 check "teammate guard looks past a cli.sh wrapper in a claude-code folder" tg_cli_sh
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/tools/claude-code/cli.js"
+chmod +x "$TMP/tools/claude-code/cli.js"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$TMP/tools/claude-code/cli.js" >"$TMP/fakebin/claude-pane-js"
+chmod +x "$TMP/fakebin/claude-pane-js"
+tg_cli_js() {
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION bash "$TMP/fakebin/claude-pane-js" --agent-id worker@team 2>"$TMP/tguard.err"
+  test $? -eq 2 && grep -qF "started with --agent-id" "$TMP/tguard.err"
+}
+check "teammate guard looks past a project's own claude-code/cli.js wrapper" tg_cli_js
 # A process line that isn't UTF-8 doesn't crash the guard: a ps that adds one, after the real list.
 mkdir -p "$TMP/badps"
-printf '#!/bin/bash\n"%s" "$@"\nprintf '"'"'99999 1 caf\\351\\n'"'"'\n' "$(command -v ps)" >"$TMP/badps/ps"
+printf '#!/bin/bash\n"%s" "$@"\nprintf '"'"'caf\\351 x\\n'"'"'\n' "$(command -v ps)" >"$TMP/badps/ps"
 chmod +x "$TMP/badps/ps"
 tg_bad_ps_line() {  # tg_bad_ps_line <who: lead|pane>: the lead is allowed and a pane teammate refused, no traceback
   local run=("$TMP/fakebin/claude")
