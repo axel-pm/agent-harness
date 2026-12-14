@@ -242,16 +242,31 @@ git -C "$TMP/on-feature" checkout -q -b feature
 git -C "$TMP/on-main" branch -q feature  # on-main also has a feature branch and a tracked file
 echo x >"$TMP/on-main/README.md" && git -C "$TMP/on-main" add README.md &&
   git -C "$TMP/on-main" -c user.name=t -c user.email=t@example.com commit -q -m readme
-tguard() {  # tguard <who: lead|agent|subagent|env|worktree> <cwd> <command> [event]: the guard's exit code
-  local who=$1 cwd=$2 cmd=$3 event=${4:-PreToolUse} extra='{}'
+# The guard reads its ancestors' command lines up to the nearest Claude Code process, so every test
+# runs it under a fake one: what runs the tests (a teammate's pane, say) never counts. The fake tmux
+# stands for a server started with a teammate's command, above a lead's claude.
+mkdir -p "$TMP/fakebin"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/fakebin/claude"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$TMP/fakebin/claude" >"$TMP/fakebin/tmux"
+chmod +x "$TMP/fakebin/claude" "$TMP/fakebin/tmux"
+tguard() {  # tguard <who: lead|agent|subagent|env|pane|under-tmux> <cwd> <command> [event]: the guard's exit code
+  local who=$1 cwd=$2 cmd=$3 event=${4:-PreToolUse} extra='{}' run=("$TMP/fakebin/claude")
   case $who in
     agent) extra='{"agent_type":"general-purpose"}' ;;
     subagent) extra='{"agent_id":"a1b2c3"}' ;;
+    pane) run=("$TMP/fakebin/claude" --agent-id probe@team --team-name team) ;;
+    under-tmux) run=("$TMP/fakebin/tmux" new-session claude --agent-id probe@team) ;;
   esac
   jq -n --arg c "$cmd" --arg d "$cwd" --arg e "$event" --argjson x "$extra" \
     '{session_id: "s", hook_event_name: $e, tool_name: "Bash", tool_input: {command: $c}, cwd: $d} + $x' |
-    if [ "$who" = env ]; then CLAUDE_CODE_USER_DELEGATED_SESSION=1 "$REPO/hooks/teammate-guard.py"
-    else env -u CLAUDE_CODE_USER_DELEGATED_SESSION "$REPO/hooks/teammate-guard.py"; fi 2>"$TMP/tguard.err"
+    if [ "$who" = env ]; then CLAUDE_CODE_USER_DELEGATED_SESSION=1 "${run[@]}"
+    else env -u CLAUDE_CODE_USER_DELEGATED_SESSION "${run[@]}"; fi 2>"$TMP/tguard.err"
+}
+tg_pane_flag() {  # tg_pane_flag <flag words...>: refused, naming the flag, when the session's claude has these
+  jq -n --arg d "$TMP/on-feature" '{session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash",
+    tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION "$TMP/fakebin/claude" "$@" 2>"$TMP/tguard.err"
+  test $? -eq 2 && grep -qF "started with ${1%%=*}" "$TMP/tguard.err"
 }
 tg_refused() {  # exit 2 and one line, giving the guard's own reason, not the fallback for a parse failure
   tguard "$@"; test $? -eq 2 && test "$(wc -l <"$TMP/tguard.err")" -eq 1 && ! grep -q "can't check" "$TMP/tguard.err"
@@ -300,25 +315,104 @@ for form in "$F|git status && git log --oneline -3" "$F|git commit -m 'push and 
 done
 check "teammate guard spots a subagent by agent_id" tg_refused subagent "$F" "git push"
 check "teammate guard spots a teammate by its environment" tg_refused env "$F" "git push"
-check "teammate guard spots a teammate by its .worktrees/ folder" tg_refused worktree "$TMP/repo/.worktrees/x" "git push"
-# The .worktrees/ signal goes by the folder each command runs in, not the session's cwd, so the
-# lead can review from inside a teammate's worktree and still merge into the main checkout.
-check "teammate guard lets the lead merge with -C from a worktree cwd" \
-  tg_allowed lead "$TMP/repo/.worktrees/x" "git -C $M merge feature"
-check "teammate guard lets the lead cd out of a worktree to merge" \
-  tg_allowed lead "$TMP/repo/.worktrees/x" "cd $M && git merge feature"
-check "teammate guard refuses a push after cd into a worktree" tg_refused lead "$TMP/repo" "cd .worktrees/x && git push"
-check "teammate guard names the worktree it refused in" grep -qF "$TMP/repo/.worktrees/x" "$TMP/tguard.err"
-check "teammate guard refuses a push with -C into a worktree" tg_refused lead "$TMP/repo" "git -C .worktrees/x push"
-check "teammate guard refuses a deploy with --cwd into a worktree" tg_refused lead "$TMP/repo" "vercel --cwd .worktrees/x --prod"
+check "teammate guard spots a teammate in its own pane by --agent-id" tg_pane_flag --agent-id probe@team
+check "teammate guard spots a teammate in its own pane by --team-name=" tg_pane_flag --team-name=team
+check "teammate guard spots a teammate in its own pane by --parent-session-id" tg_pane_flag --parent-session-id 1234
+check "teammate guard reads only up to the nearest claude" tg_allowed under-tmux "$F" "git push"
+# The npm package's process (node .../claude-code/cli.js) is Claude Code too: the walk stops there.
+mkdir -p "$TMP/fakebin/@anthropic-ai/claude-code"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/fakebin/@anthropic-ai/claude-code/cli.js"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$TMP/fakebin/@anthropic-ai/claude-code/cli.js" >"$TMP/fakebin/tmux-npm"
+chmod +x "$TMP/fakebin/@anthropic-ai/claude-code/cli.js" "$TMP/fakebin/tmux-npm"
+tg_npm_lead() {  # a lead run from the npm package, under a tmux started with a teammate's command
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION "$TMP/fakebin/tmux-npm" new-session claude --agent-id probe@team \
+    2>"$TMP/tguard.err" && test ! -s "$TMP/tguard.err"
+}
+check "teammate guard stops at the npm package's claude too" tg_npm_lead
+# Without ps the guard can't tell the lead from a teammate, so it refuses: fail closed.
+mkdir -p "$TMP/nops" && ln -sf "$(command -v python3)" "$TMP/nops/python3"
+tg_no_ps() {
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION PATH="$TMP/nops" "$TMP/fakebin/claude" 2>"$TMP/tguard.err"
+  test $? -eq 2 && grep -qF "couldn't read its process tree" "$TMP/tguard.err"
+}
+check "teammate guard refuses when ps is missing" tg_no_ps
+# A hook wrapper in a claude-code folder isn't Claude Code: the walk goes past it to the teammate.
+mkdir -p "$TMP/tools/claude-code"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/tools/claude-code/run-hook.sh"
+chmod +x "$TMP/tools/claude-code/run-hook.sh"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$TMP/tools/claude-code/run-hook.sh" >"$TMP/fakebin/claude-pane"
+chmod +x "$TMP/fakebin/claude-pane"
+tg_wrapper() {
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION bash "$TMP/fakebin/claude-pane" --agent-id worker@team 2>"$TMP/tguard.err"
+  test $? -eq 2 && grep -qF "started with --agent-id" "$TMP/tguard.err"
+}
+check "teammate guard looks past a hook wrapper in a claude-code folder" tg_wrapper
+# The npm package's lead behind a node option, in a folder whose name has a space.
+mkdir -p "$TMP/Dev Tools/@anthropic-ai/claude-code"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/Dev Tools/@anthropic-ai/claude-code/cli.js"
+chmod +x "$TMP/Dev Tools/@anthropic-ai/claude-code/cli.js"
+# Its process line reads `/bin/bash --norc .../Dev Tools/@anthropic-ai/claude-code/cli.js`, as `node --opt ...` would.
+printf '#!/bin/bash\nbash --norc "%s"\nexit $?\n' "$TMP/Dev Tools/@anthropic-ai/claude-code/cli.js" >"$TMP/fakebin/tmux-spaced"
+chmod +x "$TMP/fakebin/tmux-spaced"
+tg_npm_spaced_lead() {
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION "$TMP/fakebin/tmux-spaced" new-session claude --agent-id probe@team \
+    2>"$TMP/tguard.err" && test ! -s "$TMP/tguard.err"
+}
+check "teammate guard sees the npm package's lead behind an option and a spaced folder" tg_npm_spaced_lead
+# Only the npm entry point itself counts: a wrapper named cli.sh in a claude-code folder is passed by.
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/tools/claude-code/cli.sh"
+chmod +x "$TMP/tools/claude-code/cli.sh"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$TMP/tools/claude-code/cli.sh" >"$TMP/fakebin/claude-pane-sh"
+chmod +x "$TMP/fakebin/claude-pane-sh"
+tg_cli_sh() {
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION bash "$TMP/fakebin/claude-pane-sh" --agent-id worker@team 2>"$TMP/tguard.err"
+  test $? -eq 2 && grep -qF "started with --agent-id" "$TMP/tguard.err"
+}
+check "teammate guard looks past a cli.sh wrapper in a claude-code folder" tg_cli_sh
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/tools/claude-code/cli.js"
+chmod +x "$TMP/tools/claude-code/cli.js"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$TMP/tools/claude-code/cli.js" >"$TMP/fakebin/claude-pane-js"
+chmod +x "$TMP/fakebin/claude-pane-js"
+tg_cli_js() {
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION bash "$TMP/fakebin/claude-pane-js" --agent-id worker@team 2>"$TMP/tguard.err"
+  test $? -eq 2 && grep -qF "started with --agent-id" "$TMP/tguard.err"
+}
+check "teammate guard looks past a project's own claude-code/cli.js wrapper" tg_cli_js
+# A process line that isn't UTF-8 doesn't crash the guard: a ps that adds one, after the real list.
+mkdir -p "$TMP/badps"
+printf '#!/bin/bash\n"%s" "$@"\nprintf '"'"'caf\\351 x\\n'"'"'\n' "$(command -v ps)" >"$TMP/badps/ps"
+chmod +x "$TMP/badps/ps"
+tg_bad_ps_line() {  # tg_bad_ps_line <who: lead|pane>: the lead is allowed and a pane teammate refused, no traceback
+  local run=("$TMP/fakebin/claude")
+  [ "$1" = pane ] && run=("$TMP/fakebin/claude" --agent-id probe@team)
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION PATH="$TMP/badps:$PATH" "${run[@]}" 2>"$TMP/tguard.err"
+  local code=$?
+  ! grep -q Traceback "$TMP/tguard.err" && if [ "$1" = pane ]; then test $code -eq 2; else test $code -eq 0; fi
+}
+check "teammate guard lets the lead through past a ps line that isn't UTF-8" tg_bad_ps_line lead
+check "teammate guard still refuses a pane teammate past a ps line that isn't UTF-8" tg_bad_ps_line pane
+# The folder says nothing about who runs a command: the lead works in worktrees too (14 Dec 2026).
+check "teammate guard lets the lead push from a .worktrees/ folder" \
+  tg_allowed lead "$TMP/repo/.worktrees/x" "git push origin dev"
+check "teammate guard lets the lead push with -C into a worktree" tg_allowed lead "$TMP/repo" "git -C .worktrees/x push"
+check "teammate guard lets the lead deploy from a worktree" tg_allowed lead "$TMP/repo" "vercel --cwd .worktrees/x --prod"
+check "teammate guard still refuses a subagent's push from a worktree" \
+  tg_refused subagent "$TMP/repo/.worktrees/x" "git push origin dev"
 check "teammate guard names the push in a here-document body" \
   tg_refuses_with "refused git push:" agent "$F" "$(printf "cat <<EOF\n\$(git push)\nEOF")"
 check "teammate guard names the push after an arithmetic <<" tg_refuses_with "refused git push:" agent "$F" "$arith_push"
-# A session counts as a teammate's by its .worktrees/ folder alone too, for every rule.
-check "teammate guard refuses a worktree session's merge after checkout -" \
-  tg_refuses_with "can't read" worktree "$TMP/repo/.worktrees/x" "git checkout - && git merge feature"
-check "teammate guard refuses a worktree session's merge with --git-dir" \
-  tg_refuses_with "--git-dir" worktree "$TMP/repo/.worktrees/x" "git --git-dir=$M/.git merge HEAD"
+# A teammate in its own pane gets every rule, as one in the lead's process does.
+check "teammate guard refuses a pane teammate's merge after checkout -" \
+  tg_refuses_with "can't read" pane "$F" "git checkout - && git merge feature"
+check "teammate guard refuses a pane teammate's merge with --git-dir" \
+  tg_refuses_with "--git-dir" pane "$F" "git --git-dir=$M/.git merge HEAD"
 check "teammate guard says why it refuses --git-dir" tg_refused agent "$F" "git --git-dir=$M/.git merge HEAD"
 check "teammate guard names --git-dir in its reason" grep -qF -- "--git-dir" "$TMP/tguard.err"
 check "teammate guard refuses in a skill's command" tg_refused agent "$F" "git push" PreSkillShellCommand

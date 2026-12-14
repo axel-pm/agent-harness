@@ -14,11 +14,16 @@ In a teammate or subagent session it refuses, with exit 2 and a one-line reason 
 It reads `git -C <dir>` and other git options before the subcommand, follows `cd ... &&`
 chains, and sees through npx, bunx and `pnpm|yarn|npm dlx|exec`.
 
-A session counts as a teammate or subagent when the payload has agent_type or agent_id, or
-CLAUDE_CODE_USER_DELEGATED_SESSION is set. As a fallback for any session, a command is also
-refused when it runs inside a .worktrees/ folder: the session's cwd, then any `cd` earlier in
-the same command, then `git -C`, `vercel --cwd` or `supabase --workdir`. So the lead can cd
-into a teammate's worktree to review it, and still merge with `git -C <repo> merge ...`.
+A session counts as a teammate or subagent when:
+  - the payload has agent_type or agent_id: a subagent, or a teammate running inside the
+    lead's process (both seen live on 14 Dec 2026);
+  - its Claude Code process was started with --agent-id, --team-name or --parent-session-id,
+    as Claude Code starts a teammate in its own pane; the hook reads its ancestor processes'
+    command lines up to the nearest Claude Code one;
+  - or CLAUDE_CODE_USER_DELEGATED_SESSION is set.
+Every other session is the lead, which the user talks to, and is never refused: which folder a
+command runs in says nothing about who runs it. Until 14 Dec 2026 any command inside a
+.worktrees/ folder was refused, which stopped the lead pushing a branch the user asked for.
 """
 import json
 import os
@@ -41,29 +46,71 @@ UNKNOWN = object()  # a branch this command switched to that can't be read from 
 DETACHED = object()  # HEAD detached by this command: a merge there isn't a merge on main
 REPO_SELECTORS = ("--git-dir", "--work-tree")
 REPO_SELECTOR_VARS = ("GIT_DIR=", "GIT_WORK_TREE=")
+# The flags Claude Code starts a teammate's own process with, when the teammate gets its own pane.
+TEAMMATE_FLAGS = ("--agent-id", "--team-name", "--parent-session-id")
 
 
-def delegated(p, env):
+def ancestors():
+    """The command lines of this hook's ancestor processes, nearest first, or None if ps can't
+    give them."""
+    try:
+        r = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,command="], capture_output=True, text=True,
+                           errors="replace", timeout=5)  # a process line that isn't UTF-8 can't crash the hook
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    out = r.stdout
+    procs = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            procs[int(parts[0])] = (int(parts[1]), parts[2] if len(parts) > 2 else "")
+    chain, pid = [], os.getppid()
+    while pid >= 1 and pid in procs and len(chain) < 64:  # pid 1 too: Claude Code as a container's first process
+        pid, cmd = procs[pid][0], procs[pid][1]
+        chain.append(cmd)
+    return chain or None
+
+
+def is_claude(words):
+    """Whether a command line is Claude Code's own process: `claude` (or a script of that name
+    run by an interpreter), a versioned binary under .../claude/versions/, or the npm package's
+    entry point (.../@anthropic-ai/claude-code/cli.js). The two paths are looked for in every word, as a folder
+    name with a space or a node option can push them further along."""
+    return any(os.path.basename(w) == "claude" for w in words[:2]) or \
+        any("/claude/versions/" in w or w.endswith(("/@anthropic-ai/claude-code/cli.js", "/@anthropic-ai/claude-code/cli.mjs")) for w in words)
+
+
+def teammate_flag(chain):
+    """The teammate flag on the nearest Claude Code process among the ancestors, else None.
+    The walk stops there, so a tmux server or terminal further up never counts. ps joins a
+    process's arguments with spaces, so a lead started with a prompt that holds one of these
+    flags as a word counts as a teammate: a false refusal, which the user can get past with `!`
+    (Codex's review, 14 Dec 2026; left as is). Two more false refusals are left as known limits:
+    a hook run through a runner started with one of these flags, and a lead run as
+    `node --some-option .../bin/claude` under a process started with a teammate's command."""
+    for cmd in chain:
+        words = cmd.split()
+        flag = next((f for w in words for f in TEAMMATE_FLAGS if w == f or w.startswith(f + "=")), None)
+        if flag or is_claude(words):
+            return flag
+    return None
+
+
+def delegated(p, env, chain=None):
     """Why this session is a teammate or subagent, or "" for the lead."""
     if p.get("agent_type") or p.get("agent_id"):
         return "agent_type or agent_id in the hook payload"
     if env.get("CLAUDE_CODE_USER_DELEGATED_SESSION"):
         return "CLAUDE_CODE_USER_DELEGATED_SESSION is set"
+    chain = ancestors() if chain is None else chain
+    if chain is None:  # fail closed: the lead is refused too, rarely, and can run the command with `!`
+        return "the hook couldn't read its process tree with ps, so it can't tell the lead from a teammate"
+    flag = teammate_flag(chain)
+    if flag:
+        return f"its Claude Code process was started with {flag}"
     return ""
-
-
-def in_worktree(folder):
-    return bool(folder) and "/.worktrees/" in folder + "/"
-
-
-def option_value(args, name):
-    """The value of `name <value>` or `name=<value>` in args, else None."""
-    for i, a in enumerate(args):
-        if a == name and i + 1 < len(args):
-            return args[i + 1]
-        if a.startswith(name + "="):
-            return a[len(name) + 1:]
-    return None
 
 
 def resolve(base, path):
@@ -147,16 +194,9 @@ def unwrap(words, i):
     return prog, args
 
 
-def teammate_reason(why, where):
-    """Why a command counts as a teammate's: the session's own signal, or the folder it runs in."""
-    return why or (f"it runs inside a .worktrees/ folder: {where}" if in_worktree(where) else "")
-
-
 def check(cmd, cwd, why):
-    """The first command this session may not run, as (what, why it counts), else None.
-
-    `why` says why the whole session counts as a teammate, or is "" for the lead. Then only
-    a command that runs inside a .worktrees/ folder is refused."""
+    """The first command a teammate or subagent may not run, as (what, why the session counts
+    as one), else None. `why` is delegated()'s reason; the lead never gets here."""
     from shellwords import command_start, simple_commands  # here, so most lead commands never need it
 
     branches = {}  # repo folder -> branch this command switched it to
@@ -185,32 +225,25 @@ def check(cmd, cwd, why):
                 if b is not None:
                     branches[where] = b
             if sub in ("merge", "pull"):
-                who = teammate_reason(why, where)
-                if other_repo and who:  # can't tell which repository's branch it changes: fail closed
+                if other_repo:  # can't tell which repository's branch it changes: fail closed
                     found = f"git {sub} with --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE, " \
                             "which this hook can't trace to a branch"
                 else:
                     b = branches[where] if where in branches else current_branch(where)
                     if b in MAIN_BRANCHES:
                         found = f"git {sub} on {b}"
-                    elif b is UNKNOWN and who:  # after `git checkout -`: it may be main
+                    elif b is UNKNOWN:  # after `git checkout -`: it may be main
                         found = f"git {sub} after a branch switch this hook can't read"
         elif prog == "vercel":
             if not any(a in ("-h", "--help", "-v", "--version") for a in args):
                 pos = positionals(args, VERCEL_VALUE)
                 if not pos or pos[0] in VERCEL_DEPLOYS or pos[0].startswith((".", "/", "~")):
                     found = "a Vercel deploy"
-                    folder = option_value(args, "--cwd")
-                    where = resolve(where, folder) if folder else where
         elif prog == "supabase":
             if positionals(args, SUPABASE_VALUE)[:2] == ["db", "push"]:
                 found = "supabase db push"
-                folder = option_value(args, "--workdir")
-                where = resolve(where, folder) if folder else where
         if found:
-            reason = teammate_reason(why, where)
-            if reason:
-                return found, reason
+            return found, why
     return None
 
 
@@ -222,14 +255,16 @@ def main():
         sys.exit(0)
     if not isinstance(cmd, str):
         sys.exit(0)
-    why = delegated(p, os.environ)
     if not RISKY.search(cmd):  # no push, merge, pull or deploy in the text: nothing to refuse
+        sys.exit(0)
+    why = delegated(p, os.environ)  # after the text check, so most commands never run ps
+    if not why:  # the lead: never refused
         sys.exit(0)
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     try:
         refused = check(cmd, p.get("cwd"), why)
-    except Exception as e:  # unparseable, or a bug here: a teammate is refused, the lead isn't
-        refused = (f"a command this hook can't check ({type(e).__name__})", why) if why else None
+    except Exception as e:  # unparseable, or a bug here: a teammate is refused
+        refused = (f"a command this hook can't check ({type(e).__name__})", why)
     if refused:
         found, reason = refused
         print(f"teammate-guard: refused {found}: teammates and subagents never push, merge to main or "
