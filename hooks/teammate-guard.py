@@ -54,7 +54,7 @@ def ancestors():
     """The command lines of this hook's ancestor processes, nearest first, or None if ps can't
     give them."""
     try:
-        r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True, text=True,
+        r = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,command="], capture_output=True, text=True,
                            timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -67,18 +67,19 @@ def ancestors():
         if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
             procs[int(parts[0])] = (int(parts[1]), parts[2] if len(parts) > 2 else "")
     chain, pid = [], os.getppid()
-    while pid > 1 and pid in procs and len(chain) < 64:
+    while pid >= 1 and pid in procs and len(chain) < 64:  # pid 1 too: Claude Code as a container's first process
         pid, cmd = procs[pid][0], procs[pid][1]
         chain.append(cmd)
     return chain or None
 
 
 def is_claude(words):
-    """Whether a command line is Claude Code's own process: `claude`, a versioned binary under
-    .../claude/versions/, the npm package (`node .../claude-code/cli.js`), or a script named
-    claude run by an interpreter."""
-    return any(os.path.basename(w) == "claude" or "/claude/versions/" in w or "/claude-code/" in w
-               for w in words[:2])
+    """Whether a command line is Claude Code's own process: `claude` (or a script of that name
+    run by an interpreter), a versioned binary under .../claude/versions/, or the npm package's
+    entry point (.../claude-code/cli.js). The two paths are looked for in every word, as a folder
+    name with a space or a node option can push them further along."""
+    return any(os.path.basename(w) == "claude" for w in words[:2]) or \
+        any("/claude/versions/" in w or "/claude-code/cli." in w for w in words)
 
 
 def teammate_flag(chain):

@@ -334,10 +334,35 @@ check "teammate guard stops at the npm package's claude too" tg_npm_lead
 mkdir -p "$TMP/nops" && ln -sf "$(command -v python3)" "$TMP/nops/python3"
 tg_no_ps() {
   jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
-    PATH="$TMP/nops" "$TMP/fakebin/claude" 2>"$TMP/tguard.err"
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION PATH="$TMP/nops" "$TMP/fakebin/claude" 2>"$TMP/tguard.err"
   test $? -eq 2 && grep -qF "couldn't read its process tree" "$TMP/tguard.err"
 }
 check "teammate guard refuses when ps is missing" tg_no_ps
+# A hook wrapper in a claude-code folder isn't Claude Code: the walk goes past it to the teammate.
+mkdir -p "$TMP/tools/claude-code"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/tools/claude-code/run-hook.sh"
+chmod +x "$TMP/tools/claude-code/run-hook.sh"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$TMP/tools/claude-code/run-hook.sh" >"$TMP/fakebin/claude-pane"
+chmod +x "$TMP/fakebin/claude-pane"
+tg_wrapper() {
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION bash "$TMP/fakebin/claude-pane" --agent-id worker@team 2>"$TMP/tguard.err"
+  test $? -eq 2 && grep -qF "started with --agent-id" "$TMP/tguard.err"
+}
+check "teammate guard looks past a hook wrapper in a claude-code folder" tg_wrapper
+# The npm package's lead behind a node option, in a folder whose name has a space.
+mkdir -p "$TMP/Dev Tools/claude-code"
+printf '#!/bin/bash\n"%s"\nexit $?\n' "$REPO/hooks/teammate-guard.py" >"$TMP/Dev Tools/claude-code/cli.js"
+chmod +x "$TMP/Dev Tools/claude-code/cli.js"
+# Its process line reads `/bin/bash --norc .../Dev Tools/claude-code/cli.js`, as `node --opt ...` would.
+printf '#!/bin/bash\nbash --norc "%s"\nexit $?\n' "$TMP/Dev Tools/claude-code/cli.js" >"$TMP/fakebin/tmux-spaced"
+chmod +x "$TMP/fakebin/tmux-spaced"
+tg_npm_spaced_lead() {
+  jq -n --arg d "$TMP/on-feature" '{tool_input: {command: "git push"}, cwd: $d}' |
+    env -u CLAUDE_CODE_USER_DELEGATED_SESSION "$TMP/fakebin/tmux-spaced" new-session claude --agent-id probe@team \
+    2>"$TMP/tguard.err" && test ! -s "$TMP/tguard.err"
+}
+check "teammate guard sees the npm package's lead behind an option and a spaced folder" tg_npm_spaced_lead
 # The folder says nothing about who runs a command: the lead works in worktrees too (14 Dec 2026).
 check "teammate guard lets the lead push from a .worktrees/ folder" \
   tg_allowed lead "$TMP/repo/.worktrees/x" "git push origin dev"
